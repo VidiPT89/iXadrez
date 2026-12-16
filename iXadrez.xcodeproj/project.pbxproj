@@ -40,6 +40,7 @@
 		A1F1032C5373A286B148010E /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 7A183396A009214E471C8424 /* OFL.txt */; };
 		A529BFED6458F984FBCE5388 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 16FF32A475704283A5C61B3C /* FirebaseAuth */; };
 		B010E0B669672B627B69274F /* Spoken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594979BF0CE74CF2C9ACD325 /* Spoken.swift */; };
+		B3E819E6395FEF30F680F919 /* TwoDeviceGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0057F7CB9D2D370D00FB82A8 /* TwoDeviceGame.swift */; };
 		B50F7075FB27E28947A55423 /* MultiplayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4186E1FD73CEB9BAD967C12 /* MultiplayerViewModel.swift */; };
 		BCC8363C2578E92AC65CABF2 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 25370C26F172C832DA246D40 /* FirebaseFirestore */; };
 		C075DCB7983950427F4E857E /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 8F1C4FCEE3DB730A7A206DCD /* GoogleService-Info.plist */; };
@@ -74,6 +75,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0057F7CB9D2D370D00FB82A8 /* TwoDeviceGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwoDeviceGame.swift; sourceTree = "<group>"; };
 		08B6B201DB12C2F0D8ABE7DA /* iXadrezTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = iXadrezTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0DCBF5067D664601A7A7C5AB /* PGN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PGN.swift; sourceTree = "<group>"; };
 		10F4396826B88C63865A5038 /* CoachStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachStore.swift; sourceTree = "<group>"; };
@@ -142,6 +144,7 @@
 			children = (
 				FD83085B61F2B33CF56C3759 /* AppFlowTests.swift */,
 				DBF7D111829741B9FFA8AD72 /* StoreScreenshots.swift */,
+				0057F7CB9D2D370D00FB82A8 /* TwoDeviceGame.swift */,
 			);
 			path = iXadrezUITests;
 			sourceTree = "<group>";
@@ -400,6 +403,7 @@
 			files = (
 				3B64A45495C5E4D5B9B42F52 /* AppFlowTests.swift in Sources */,
 				7FA5FDC1CF6025E093C68754 /* StoreScreenshots.swift in Sources */,
+				B3E819E6395FEF30F680F919 /* TwoDeviceGame.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

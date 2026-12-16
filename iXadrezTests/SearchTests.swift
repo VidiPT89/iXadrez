@@ -128,9 +128,10 @@ final class BotTests: XCTestCase {
         XCTAssertLessThan(last.quality, .mistake)
     }
 
-    func testReviewIsRepeatable() {
+    /// Off the main thread, like the app does: on a real device the system kills an app that blocks it.
+    func testReviewIsRepeatable() async {
         let records = CoachStore.decode("e2e4,e7e5,g1f3,d8g5,a2a3,g5d2,c1d2,b8c6")
-        let a = ChessCoach.review(records), b = ChessCoach.review(records)
+        let (a, b) = await Task.detached { (ChessCoach.review(records), ChessCoach.review(records)) }.value
         XCTAssertEqual(a.moves.map(\.evalAfter), b.moves.map(\.evalAfter))
         XCTAssertEqual(a.moves.map(\.quality), b.moves.map(\.quality))
     }
