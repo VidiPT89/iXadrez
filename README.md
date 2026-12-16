@@ -1,20 +1,25 @@
 # ♚ Xadrez — Joga, Aprende, Domina o Tabuleiro (iOS)
 
-> Uma app de xadrez nativa para iPhone e iPad, construída com Swift e SwiftUI — joga 1 vs 1, desafia um bot com 4 níveis de dificuldade, e aprende com um tutorial passo-a-passo.
+> Uma app de xadrez nativa para iPhone e iPad, construída com Swift e SwiftUI — joga 1 vs 1, desafia um bot com 5 níveis de dificuldade, revê as partidas com o Treinador e treina os teus próprios erros.
 
-A versão iOS nativa de [Xadrez para web](https://github.com/VidiPT89/Xadrez). Xadrez é uma app de jogo de tabuleiro completa construída com **Swift** e **SwiftUI** — sem bibliotecas de xadrez externas, sem dependências de terceiros. O motor de regras, a inteligência artificial e toda a interface são feitos de raiz. Joga uma partida local a dois, desafia o bot num dos quatro níveis de dificuldade, ou aprende a jogar do zero com lições interativas sobre movimentação, regras especiais, aberturas, táticas e finais.
+A versão iOS nativa de [Xadrez para web](https://github.com/VidiPT89/Xadrez). Xadrez é uma app de jogo de tabuleiro completa construída com **Swift** e **SwiftUI** — sem bibliotecas de xadrez externas, sem dependências de terceiros além do Firebase, usado só no multijogador. O motor de regras, a inteligência artificial e toda a interface são feitos de raiz. Joga uma partida local a dois, desafia o bot num dos cinco níveis de dificuldade, ou aprende a jogar do zero com lições interativas sobre movimentação, regras especiais, aberturas, táticas e finais.
 
 ## 📦 What's Inside
 
 - ♟️ Motor de regras completo: todos os movimentos das peças, roque (ambos os lados), en passant, promoção, xeque, xeque-mate, afogamento, regra dos 50 lances, material insuficiente e repetição tripla
 - 📜 Histórico de lances em notação algébrica simplificada, com desambiguação automática
-- 🧑‍🤝‍🧑 Modo 1 vs 1 — dois jogadores alternam no mesmo dispositivo
-- 🤖 Modo Contra o Bot com 4 níveis de dificuldade (Iniciante, Fácil, Médio, Difícil), motor minimax com poda alfa-beta, tabelas de posição por peça e pesquisa por tempo limitado no nível Difícil
+- 🧑‍🤝‍🧑 Modo 1 vs 1 — dois jogadores alternam no mesmo dispositivo, com relógio opcional (5 min, 10 min ou 15 min + 10 s)
+- 🤖 Modo Contra o Bot com 5 níveis de dificuldade (Iniciante a Mestre), com Brancas, Pretas ou cor aleatória, livro de aberturas e pistas em dois passos (primeiro a peça, depois o lance)
 - 🧠 O bot pesquisa numa thread de fundo dedicada — nunca bloqueia a interface, mesmo a pensar em profundidade
 - 🧑‍🏫 **Treinador** — no fim de cada partida, o motor revê todos os lances no próprio dispositivo (sem internet), classifica-os (melhor lance, bom, imprecisão, erro, erro grave), explica cada erro em português (peça deixada sem defesa, garfo, mate ou captura falhados) com notação portuguesa (R, D, T, B, C), mostra a verde o lance certo e permite "Repetir este momento" a partir da posição antes do erro. Guarda o histórico das partidas revistas, a precisão média e os padrões de erro que mais se repetem, com uma dica para cada um
-- 🎓 Modo Tutorial com 5 lições interativas: movimentação das peças, regras especiais, princípios de abertura, táticas básicas (garfos, cravos, espetos) e finais básicos
+- 🎯 **Treinar os teus erros** — cada erro das partidas revistas transforma-se num exercício, que volta ao fim de 1, 3, 7 e 21 dias até o dominares. Inclui 6 armadilhas clássicas para começar
+- 📈 Gráfico da evolução da partida e nome da abertura jogada
+- 📄 Importar e exportar partidas em PGN, o formato usado pelos sites de xadrez
+- 💾 A partida em curso fica guardada, mesmo que a app feche
+- ♿ Tabuleiro jogável com VoiceOver, e peças que se jogam com toque ou a arrastar
+- 🎓 Modo Tutorial com 5 lições interativas, cada uma com um objetivo a cumprir: movimentação das peças, regras especiais, princípios de abertura, táticas básicas (garfos, cravos, espetos) e finais básicos
 - ❓ Modo Ajuda com referência rápida de regras, modos de jogo e controlos
-- 🇵🇹 🇬🇧 Alternância de idioma entre Português Europeu e Inglês, guardada entre sessões
+- 🇵🇹 🇬🇧 Alternância de idioma entre Português Europeu e Inglês, guardada entre sessões; na primeira vez segue o idioma do dispositivo
 - 🔊 Efeitos sonoros sintetizados em tempo real via `AVAudioEngine` para lances, capturas, xeque e fim de jogo
 - 🎬 Splash de abertura animado com apresentação da app, que desaparece automaticamente
 - 🖼️ Tabuleiro totalmente adaptável (iPhone e iPad, portrait e landscape), com destaque de lances legais, última jogada e xeque
@@ -36,7 +41,15 @@ iXadrez/
 └── iXadrez/
     ├── iXadrezApp.swift        # App entry point, screen router, header and footer
     ├── ChessEngine.swift        # Motor de regras puro (geração e validação de lances, notação)
-    ├── ChessAI.swift              # Bot de IA (minimax + poda alfa-beta), corre em background
+    ├── ChessAI.swift           # Pesquisa e avaliação do bot e do Treinador, corre em background
+    ├── SearchBoard.swift       # Tabuleiro rápido (make/unmake + Zobrist) usado só na pesquisa
+    ├── OpeningBook.swift       # Livro de aberturas e respetivos nomes
+    ├── PGN.swift               # Importar e exportar partidas
+    ├── SavedGame.swift         # Partida em curso e relógio
+    ├── TrainingStore.swift     # Exercícios criados a partir dos erros e repetição espaçada
+    ├── TrainingView.swift      # Resolver exercícios
+    ├── EvalGraph.swift         # Gráfico da avaliação
+    ├── ImportGameView.swift    # Colar um PGN
     ├── GameViewModel.swift         # Estado do jogo, liga o motor à interface
     ├── ChessBoardView.swift         # Renderização do tabuleiro, partilhada entre jogo e tutorial
     ├── GameView.swift                 # Ecrã de jogo: tabuleiro, painel, promoção, resultado
@@ -58,7 +71,12 @@ iXadrez/
     └── Assets.xcassets                             # Ícone da app
 └── iXadrezTests/
     ├── ChessEngineTests.swift   # Testes do motor (perft, empates, mate) e do bot
-    └── ChessCoachTests.swift    # Testes do Treinador (classificação, temas, notação)
+    ├── ChessCoachTests.swift    # Testes do Treinador (classificação, temas, notação)
+    ├── SearchTests.swift        # Testes do tabuleiro rápido, do bot e das aberturas
+    └── FeatureTests.swift       # Testes de PGN, treino, partida guardada, relógio e pistas
+└── iXadrezUITests/
+    ├── AppFlowTests.swift       # Percorre a app como um jogador
+    └── StoreScreenshots.swift   # Gera as imagens da App Store
 ```
 
 ## ⚙️ Game Mechanics
@@ -70,7 +88,7 @@ Cada lance:
   3. Se o lance for uma promoção, uma folha pede a peça de destino (Dama, Torre, Bispo ou Cavalo)
   4. O motor atualiza o estado: roque, en passant e direitos de roque são geridos automaticamente
   5. Após o lance, verifica-se xeque, xeque-mate, afogamento e as três regras de empate
-  6. No modo Contra o Bot, quando é a vez das Pretas, uma thread de fundo calcula o melhor
+  6. No modo Contra o Bot, quando é a vez do bot, uma thread de fundo calcula o melhor
      lance para o nível escolhido e devolve-o à thread principal assim que termina
 ```
 
@@ -80,8 +98,11 @@ Cada lance:
 Iniciante — profundidade 1, comete erros propositadamente com frequência
 Fácil     — profundidade 2, pequena margem de aleatoriedade
 Médio     — profundidade 3, quase sempre joga o melhor lance encontrado
-Difícil   — profundidade 4+ com quiescence search e aprofundamento iterativo,
-            sempre o melhor lance dentro do tempo disponível
+Difícil   — profundidade 4, varia só entre lances quase tão bons como o melhor
+Mestre    — aprofunda enquanto tiver tempo (cerca de 2,5 s por lance)
+
+Do Médio para cima, o bot usa o livro de aberturas e quiescence search. A pesquisa usa tabela de
+transposição, null move, late move reductions e extensões de xeque.
 ```
 
 ## 🚀 How to Run

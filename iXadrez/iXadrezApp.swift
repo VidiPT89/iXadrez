@@ -18,7 +18,7 @@ struct iXadrezApp: App {
 }
 
 private enum AppScreen {
-    case menu, game, tutorial, help, multiplayerLobby, coachHome, coachReview
+    case menu, game, tutorial, help, multiplayerLobby, coachHome, coachReview, training
 }
 
 /// The game handed to the Coach: its moves, who the user played, and how to retry a position.
@@ -49,8 +49,10 @@ struct ContentView: View {
                     switch screen {
                     case .menu:
                         MainMenuView(
-                            onStart1v1: { vm.newGame(mode: .oneVOne); screen = .game },
-                            onStartBot: { level in vm.newGame(mode: .bot, level: level); screen = .game },
+                            onStart1v1: { clock in vm.newGame(mode: .oneVOne, clock: clock); screen = .game },
+                            onStartBot: { level, color in vm.newGame(mode: .bot, level: level, playerColor: color); screen = .game },
+                            onContinue: { saved in vm.resume(saved); screen = .game },
+                            onOpenTraining: { screen = .training },
                             onOpenTutorial: { screen = .tutorial },
                             onOpenHelp: { screen = .help },
                             onOpenMultiplayer: { screen = .multiplayerLobby },
@@ -59,20 +61,23 @@ struct ContentView: View {
                     case .game:
                         GameView(vm: vm, onBackToMenu: { screen = .menu }, onOpenCoach: openCoachForCurrentGame)
                     case .coachHome:
-                        CoachHomeView(onOpenReview: openSavedReview, onBack: { screen = .menu })
+                        CoachHomeView(onOpenReview: openSavedReview, onImport: openImportedGame, onBack: { screen = .menu })
                     case .coachReview:
                         if let source = coachSource {
                             CoachView(
                                 records: source.records,
                                 playerColor: source.playerColor,
+                                onTrain: { screen = .training },
                                 onRetry: { prefix in
-                                    vm.newGame(from: prefix, mode: source.retryMode, level: source.level)
+                                    vm.newGame(from: prefix, mode: source.retryMode, level: source.level, playerColor: source.playerColor ?? .white)
                                     screen = .game
                                 },
                                 onBack: { screen = coachReturn }
                             )
                             .id(CoachStore.encode(source.records))
                         }
+                    case .training:
+                        TrainingView(onBack: { screen = .menu })
                     case .tutorial:
                         TutorialView(onBackToMenu: { screen = .menu })
                     case .help:
@@ -101,21 +106,27 @@ struct ContentView: View {
 
     private func openCoachForCurrentGame() {
         let playerColor: PieceColor? = switch vm.mode {
-        case .bot: GameViewModel.botColor.opponent
+        case .bot: vm.playerColor
         case .multiplayer: vm.networkColor
         case .oneVOne: nil
         }
         coachSource = CoachSource(records: vm.game.history, playerColor: playerColor,
-                                  retryMode: vm.mode == .bot ? .bot : .oneVOne, level: vm.botLevel)
+                                  retryMode: vm.mode == .oneVOne ? .oneVOne : .bot, level: vm.botLevel)
         coachReturn = .menu
+        screen = .coachReview
+    }
+
+    private func openImportedGame(_ records: [MoveRecord], playerColor: PieceColor?) {
+        coachSource = CoachSource(records: records, playerColor: playerColor, retryMode: playerColor == nil ? .oneVOne : .bot, level: vm.botLevel)
+        coachReturn = .coachHome
         screen = .coachReview
     }
 
     private func openSavedReview(_ review: SavedReview) {
         let playerColor = review.playerColor.flatMap(PieceColor.init(rawValue:))
-        // Retrying as White means facing the bot again; any other side is replayed on one device.
+        // With a side of their own the player faces the bot again; a shared game is replayed on one device.
         coachSource = CoachSource(records: CoachStore.decode(review.moves), playerColor: playerColor,
-                                  retryMode: playerColor == .white ? .bot : .oneVOne, level: vm.botLevel)
+                                  retryMode: playerColor == nil ? .oneVOne : .bot, level: vm.botLevel)
         coachReturn = .coachHome
         screen = .coachReview
     }
@@ -124,7 +135,7 @@ struct ContentView: View {
         HStack {
             HStack(spacing: 8) {
                 Text("♚").font(Theme.sora(22)).foregroundColor(Theme.gold)
-                Text("Xadrez").font(Theme.soraExtraBold(20))
+                Text(loc.t("menuTitle")).font(Theme.soraExtraBold(20))
             }
             Spacer()
             Button {
@@ -132,6 +143,7 @@ struct ContentView: View {
                 if soundOn { SoundEngine.shared.playClick() }
             } label: {
                 Text(soundOn ? "🔊" : "🔇")
+                    .accessibilityLabel(loc.t(soundOn ? "a11ySoundOn" : "a11ySoundOff"))
                     .padding(.horizontal, 10).padding(.vertical, 8)
                     .background(Capsule().fill(Theme.panel).overlay(Capsule().stroke(Theme.panelBorder, lineWidth: 1)))
             }

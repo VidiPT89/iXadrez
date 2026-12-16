@@ -5,7 +5,9 @@ struct CoachHomeView: View {
     @ObservedObject var loc = Loc.shared
     @ObservedObject var store = CoachStore.shared
     var onOpenReview: (SavedReview) -> Void
+    var onImport: ([MoveRecord], PieceColor?) -> Void
     var onBack: () -> Void
+    @State private var showImport = false
 
     var body: some View {
         ScrollView {
@@ -28,10 +30,14 @@ struct CoachHomeView: View {
                     pastGamesCard
                 }
 
+                Button(loc.t("importBtn")) { showImport = true }
+                    .buttonStyle(GoldButtonStyle())
+                    .accessibilityIdentifier("import-pgn")
                 Button(loc.t("backToMenu")) { onBack() }.buttonStyle(GhostButtonStyle())
             }
             .padding(20)
         }
+        .sheet(isPresented: $showImport) { ImportGameView(onImport: onImport) }
     }
 
     private var accuracyCard: some View {
@@ -81,7 +87,7 @@ struct CoachHomeView: View {
                         Text("\(review.accuracy)%").font(Theme.sora(18, weight: .bold)).foregroundColor(Theme.goldSoft).frame(width: 60, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(review.date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute()
-                                .locale(Locale(identifier: loc.language == .pt ? "pt_PT" : "en_GB")))).font(Theme.sora(13, weight: .semibold)).foregroundColor(Theme.ink)
+                                .locale(loc.locale))).font(Theme.sora(13, weight: .semibold)).foregroundColor(Theme.ink)
                             Text(subtitle(review)).font(Theme.sora(12)).foregroundColor(Theme.inkDim)
                         }
                         Spacer()
@@ -108,8 +114,8 @@ struct CoachHomeView: View {
         case "b": side = loc.t("coachPlayBlack")
         default: side = loc.t("coachBothSides")
         }
-        let moves = loc.t("coachMovesN").replacingOccurrences(of: "{n}", with: "\(review.moves.split(separator: ",").count)")
-        let mistakes = loc.t("coachMistakesN").replacingOccurrences(of: "{n}", with: "\(review.mistakes)")
+        let moves = loc.count((review.moves.split(separator: ",").count + 1) / 2, one: "coachMoveOne", many: "coachMovesN")
+        let mistakes = loc.count(review.mistakes, one: "coachMistakeOne", many: "coachMistakesN")
         return "\(side) · \(moves) · \(mistakes)"
     }
 

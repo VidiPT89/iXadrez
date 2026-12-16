@@ -38,11 +38,12 @@ final class CoachStore: ObservableObject {
         case nil: accuracy = (report.accuracyWhite + report.accuracyBlack) / 2
         }
         let mine = report.moves.filter { playerColor == nil || $0.record.color == playerColor }
-        let entry = SavedReview(date: Date(), moves: encoded, playerColor: playerColor?.rawValue, accuracy: accuracy,
+        // Opening an old review again must not move it to the top as if it were a new game.
+        let previous = reviews.firstIndex { $0.moves == encoded }
+        let entry = SavedReview(date: previous.map { reviews[$0].date } ?? Date(), moves: encoded, playerColor: playerColor?.rawValue, accuracy: accuracy,
                                 themes: report.themes(for: playerColor),
                                 mistakes: mine.filter { $0.quality >= .mistake }.count)
-        reviews.removeAll { $0.moves == encoded }
-        reviews.insert(entry, at: 0)
+        if let previous { reviews[previous] = entry } else { reviews.insert(entry, at: 0) }
         if reviews.count > Self.limit { reviews.removeLast(reviews.count - Self.limit) }
         if let data = try? JSONEncoder().encode(reviews) {
             UserDefaults.standard.set(data, forKey: Self.key)

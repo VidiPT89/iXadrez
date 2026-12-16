@@ -70,6 +70,8 @@ final class SoundEngine {
             return noErr
         }
 
+        // Short effects mix with whatever the player is listening to and respect the silent switch.
+        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: .mixWithOthers)
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: format)
         try? engine.start()
@@ -79,6 +81,8 @@ final class SoundEngine {
 
     private func playTone(freq: Double, duration: Double, shape: ToneShape = .sine, gain: Double = 0.16, delay: Double = 0) {
         guard isOn else { return }
+        // Calls, Siri or unplugged headphones stop the engine; wake it up again.
+        if !engine.isRunning { try? engine.start() }
         lock.lock()
         let start = sampleClock + Int64(delay * sampleRate)
         voices.append(Voice(freq: freq, shape: shape, gain: gain, startSample: start, durationSamples: Int64(duration * sampleRate)))

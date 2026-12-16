@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 
 struct GameView: View {
     @ObservedObject var vm: GameViewModel
@@ -7,7 +8,12 @@ struct GameView: View {
     @State private var chatText: String = ""
     @State private var showResignConfirm = false
     @State private var showReportConfirm = false
+    @State private var showNewGameConfirm = false
+    @State private var askForReview = false
+    @AppStorage("xadrez-bot-wins") private var botWins = 0
     @Environment(\.openURL) private var openURL
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var scenePhase
     var onBackToMenu: () -> Void
     var onOpenCoach: () -> Void = {}
 
@@ -27,7 +33,7 @@ struct GameView: View {
         ScrollView {
             VStack(spacing: 18) {
                 // The top tag belongs to whichever color sits at the top of the (possibly flipped) board.
-                playerTag(color: vm.flipped ? .white : .black)
+                playerRow(color: vm.flipped ? .white : .black)
 
                 ChessBoardView(
                     pieces: vm.pieces,
@@ -35,31 +41,41 @@ struct GameView: View {
                     legalTargets: vm.legalTargets,
                     lastMove: vm.lastMove,
                     checkSquare: vm.isKingInCheckSquare(),
+                    hint: vm.hint,
                     flipped: vm.flipped,
-                    onTap: { vm.tapSquare($0) }
+                    onTap: { vm.tapSquare($0) },
+                    canDrag: { vm.canDrag($0) },
+                    onDragStart: { vm.beginDrag(from: $0) },
+                    onDrop: { vm.endDrag(from: $0, to: $1) }
                 )
                 .frame(width: boardSize, height: boardSize)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chess-board")
 
-                playerTag(color: vm.flipped ? .black : .white)
+                playerRow(color: vm.flipped ? .black : .white)
 
                 statusCard
-                historyCard
-
-                if vm.mode == .multiplayer {
-                    chatCard
-                }
 
                 if vm.mode == .bot {
                     HStack(spacing: 10) {
                         Button(loc.t("undoMove")) { vm.undoLastTurn() }
                             .buttonStyle(GhostButtonStyle())
-                            .disabled(vm.thinking || vm.game.history.isEmpty)
+                            .disabled(!vm.canUndo)
+                            .accessibilityIdentifier("undo")
                         Button(loc.t("redoMove")) { vm.redoLastTurn() }
                             .buttonStyle(GhostButtonStyle())
                             .disabled(vm.thinking || !vm.canRedo)
                     }
+                    Button(loc.t(vm.hint == nil ? "hintBtn" : "hintMore")) { vm.requestHint() }
+                        .buttonStyle(GhostButtonStyle())
+                        .disabled(vm.thinking || vm.hintLoading || vm.isOver || vm.hint?.to != nil)
+                        .accessibilityIdentifier("hint")
+                }
+
+                historyCard
+
+                if vm.mode == .multiplayer {
+                    chatCard
                 }
 
                 if canReview {
@@ -83,7 +99,14 @@ struct GameView: View {
                 HStack(spacing: 10) {
                     Button(loc.t("flipBoard")) { vm.flipBoard() }.buttonStyle(GhostButtonStyle())
                     if vm.mode != .multiplayer {
-                        Button(loc.t("newGame")) { vm.newGame(mode: vm.mode, level: vm.botLevel) }.buttonStyle(GhostButtonStyle())
+                        Button(loc.t("newGame")) {
+                            if vm.isOver || vm.game.history.count < 4 { restart() } else { showNewGameConfirm = true }
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .confirmationDialog(loc.t("newGameConfirm"), isPresented: $showNewGameConfirm, titleVisibility: .visible) {
+                            Button(loc.t("newGame"), role: .destructive) { restart() }
+                            Button(loc.t("cancelBtn"), role: .cancel) {}
+                        }
                     }
                     Button(loc.t("backToMenu")) {
                         if vm.mode == .multiplayer { mp.leaveRoom() }
@@ -102,6 +125,67 @@ struct GameView: View {
         .sheet(item: multiplayerResultBinding) { result in
             multiplayerResultSheet(result)
         }
+        .onAppear { vm.startClock() }
+        .onDisappear {
+            vm.stopClock()
+            vm.saveGame()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { vm.startClock() } else { vm.stopClock(); vm.saveGame() }
+        }
+        .onChange(of: vm.showResult) { showing in
+            if showing {
+                guard vm.mode == .bot, vm.statusText.winner == vm.playerColor else { return }
+                botWins += 1
+                askForReview = botWins == 3 || botWins == 15
+            } else if askForReview {
+                askForReview = false
+                requestReview()
+            }
+        }
+    }
+
+    private func restart() {
+        vm.newGame(mode: vm.mode, level: vm.botLevel, playerColor: vm.playerColor, clock: vm.clock)
+    }
+
+    /// The player's name, what they captured and, in timed games, their clock.
+    private func playerRow(color: PieceColor) -> some View {
+        let captured = vm.game.captured(by: color)
+        let lead = vm.game.materialLead(for: color)
+        return VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                playerTag(color: color)
+                if vm.clock != .none { clockTag(color) }
+            }
+            HStack(spacing: -4) {
+                ForEach(Array(captured.enumerated()), id: \.offset) { _, type in
+                    Image(pieceImageName[type] ?? "piece_p")
+                        .renderingMode(.template).resizable().scaledToFit()
+                        .foregroundColor(color == .white ? Theme.inkDim.opacity(0.65) : Theme.ink)
+                        .frame(width: 18, height: 18)
+                }
+                if lead > 0 {
+                    Text("+\(lead)").font(Theme.sora(12, weight: .bold)).foregroundColor(Theme.goldSoft).padding(.leading, 10)
+                }
+            }
+            .frame(height: 18)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(captured.isEmpty ? "" : loc.t("a11yCaptured") + ": " + captured.map { spokenPiece($0, color.opponent, loc.language) }.joined(separator: ", "))
+            .accessibilityHidden(captured.isEmpty)
+        }
+    }
+
+    private func clockTag(_ color: PieceColor) -> some View {
+        let time = color == .white ? vm.whiteTime : vm.blackTime
+        let total = Int(time.rounded(.up))
+        let text = String(format: "%d:%02d", total / 60, total % 60)
+        return Text(text)
+            .font(.system(.body, design: .monospaced).weight(.bold))
+            .foregroundColor(time < 30 ? Theme.danger : Theme.ink)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(Capsule().fill(Theme.bgSoft).overlay(Capsule().stroke(Theme.panelBorder, lineWidth: 1)))
+            .accessibilityIdentifier("clock-\(color.rawValue)")
     }
 
     private var chatCard: some View {
@@ -202,6 +286,7 @@ struct GameView: View {
                 .foregroundColor(Theme.ink)
             let note: String = {
                 if vm.thinking { return loc.t("thinking") }
+                if vm.hintLoading { return loc.t("hintLoading") }
                 if vm.statusText.key == "check" { return loc.t("inCheck") }
                 if vm.mode == .multiplayer, !vm.statusText.over, let myColor = vm.networkColor, vm.game.turn != myColor {
                     return loc.t("mpWaitingOpponent")
@@ -219,6 +304,10 @@ struct GameView: View {
 
     private var historyCard: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let opening = OpeningBook.opening(of: vm.game.history) {
+                Text(opening.name(loc.language)).font(Theme.sora(14, weight: .semibold)).foregroundColor(Theme.goldSoft)
+                    .accessibilityIdentifier("opening-name")
+            }
             Text(loc.t("moveHistory")).font(Theme.sora(12, weight: .bold)).foregroundColor(Theme.inkDim).textCase(.uppercase)
             let history = vm.game.history
             ScrollView {
@@ -320,6 +409,11 @@ struct GameView: View {
             text = status.winner == .white ? loc.t("resultCheckmateWhite") : loc.t("resultCheckmateBlack")
         } else if status.key == "stalemate" {
             title = loc.t("resultStalemateTitle"); text = loc.t("resultStalemateText")
+        } else if status.key == "timeout" {
+            icon = "⏱"
+            title = loc.t("resultTimeTitle"); text = loc.t(status.winner == .white ? "resultCheckmateWhite" : "resultCheckmateBlack")
+        } else if status.key == "timeoutDraw" {
+            title = loc.t("resultDrawMatTitle"); text = loc.t("resultTimeDraw")
         } else if vm.game.result == .draw50 {
             title = loc.t("resultDraw50Title"); text = loc.t("resultDraw50Text")
         } else if vm.game.result == .drawRepetition {
@@ -340,7 +434,7 @@ struct GameView: View {
             HStack(spacing: 10) {
                 // An online match can't be restarted in place — the room is over.
                 if vm.mode != .multiplayer {
-                    Button(loc.t("newGame")) { vm.showResult = false; vm.newGame(mode: vm.mode, level: vm.botLevel) }.buttonStyle(GhostButtonStyle())
+                    Button(loc.t("newGame")) { vm.showResult = false; restart() }.buttonStyle(GhostButtonStyle())
                 }
                 Button(loc.t("backToMenu")) {
                     vm.showResult = false

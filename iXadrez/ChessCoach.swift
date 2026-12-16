@@ -26,6 +26,7 @@ struct CoachMoveReview: Identifiable {
     let theme: CoachTheme?
     let bestFrom: Square?
     let bestTo: Square?
+    var bestPromotion: PieceType? = nil
     let evalAfter: Int // centipawns from White's point of view, clamped for display
     let textPt: String
     let textEn: String
@@ -39,6 +40,7 @@ struct CoachReport {
     let boards: [Board]
     let accuracyWhite: Int
     let accuracyBlack: Int
+    var opening: OpeningBook.Line? = nil
 
     func count(_ quality: MoveQuality, for color: PieceColor) -> Int {
         moves.filter { $0.record.color == color && $0.quality == quality }.count
@@ -53,6 +55,8 @@ struct CoachReport {
 /// wrong (or right) — the pieces left hanging, the forks and mates that were missed.
 enum ChessCoach {
     private static let displayClamp = 2000
+    /// Beyond this advantage (in centipawns) the outcome is no longer in doubt.
+    private static let decided = 700
 
     static func review(_ records: [MoveRecord], progress: (Double) -> Void = { _ in }) -> CoachReport {
         let game = ChessGame()
@@ -62,13 +66,12 @@ enum ChessCoach {
             positions.append(game.clone())
         }
 
-        // One search per position: the score after a move is the negated score of the next one.
-        // Positions are independent, so they're searched in parallel across the device's cores.
-        var analyses = [(best: Move?, score: Int, moves: [(move: Move, score: Int)])](repeating: (nil, 0, []), count: positions.count)
+        // One search per position, which also scores the move that was played in it. Positions are independent, so they're searched in parallel across the device's cores.
+        var analyses = [ChessAI.Analysis](repeating: ChessAI.Analysis(best: nil, score: 0, played: nil), count: positions.count)
         let lock = NSLock()
         var done = 0
         DispatchQueue.concurrentPerform(iterations: positions.count) { i in
-            let result = ChessAI.analyse(game: positions[i])
+            let result = ChessAI.analyse(game: positions[i], played: i < records.count ? (records[i].from, records[i].to, records[i].promotion) : nil)
             lock.lock()
             analyses[i] = result
             done += 1
@@ -77,26 +80,30 @@ enum ChessCoach {
             progress(fraction)
         }
 
+        let bookDepth = OpeningBook.depth(of: records)
         var reviews: [CoachMoveReview] = []
         var accuracy: [PieceColor: [Double]] = [.white: [], .black: []]
         for (i, record) in records.enumerated() {
             let before = positions[i], after = positions[i + 1]
             let bestScore = clamp(analyses[i].score)
-            let played = analyses[i].moves.first { $0.move.from == record.from && $0.move.to == record.to && $0.move.promotion == record.promotion }
-            let playedScore = clamp(played?.score ?? -analyses[i + 1].score)
+            let playedScore = clamp(analyses[i].played ?? -analyses[i + 1].score)
             let best = analyses[i].best
             let playedBest = best.map { $0.from == record.from && $0.to == record.to && $0.promotion == record.promotion } ?? true
             let loss = playedBest ? 0 : max(0, bestScore - playedScore)
 
             var quality = grade(loss: loss, playedBest: playedBest)
+            // Winning by less (or losing by more) when the game is already decided is no blunder.
+            if min(bestScore, playedScore) >= decided || max(bestScore, playedScore) <= -decided { quality = min(quality, .inaccuracy) }
+            // Known opening theory is never a mistake, whatever a short search thinks of it.
+            if i < bookDepth { quality = min(quality, .good) }
             var theme: CoachTheme? = nil
             var pt = "", en = ""
             let side = sideNames(record.color)
             let bestSan = best.flatMap { san(of: $0, in: before) } ?? ""
 
-            if ChessAI.isMateScore(analyses[i].score), analyses[i].score > 0, !playedBest, !ChessAI.isMateScore(analyses[i + 1].score) {
+            if ChessAI.isMateScore(analyses[i].score), analyses[i].score > 0, !playedBest, playedScore < displayClamp {
                 theme = .missedMate
-                quality = playedScore >= 500 ? max(quality, .mistake) : .blunder
+                quality = playedScore >= decided ? max(quality, .mistake) : .blunder
                 pt = "Havia mate! \(sanText(bestSan, .pt)) levava a xeque-mate forçado e esta oportunidade escapou."
                 en = "There was a mate! \(bestSan) led to a forced checkmate and the chance slipped away."
             } else if ChessAI.isMateScore(analyses[i + 1].score), analyses[i + 1].score > 0, !after.isGameOver, quality >= .mistake {
@@ -131,6 +138,9 @@ enum ChessCoach {
             } else if let targets = forkTargets(Move(from: record.from, to: record.to, piece: Piece(type: record.piece, color: record.color), promotion: record.promotion), in: before) {
                 pt = "Garfo! Este lance ataca \(targets.pt) ao mesmo tempo."
                 en = "Fork! This move hits \(targets.en) at once."
+            } else if i < bookDepth {
+                pt = "Lance de teoria: segue uma abertura conhecida."
+                en = "Book move: it follows a known opening."
             } else if quality == .best {
                 pt = "Melhor lance da posição."
                 en = "The best move in the position."
@@ -143,6 +153,7 @@ enum ChessCoach {
             reviews.append(CoachMoveReview(
                 id: i, record: record, quality: quality, theme: theme,
                 bestFrom: playedBest ? nil : best?.from, bestTo: playedBest ? nil : best?.to,
+                bestPromotion: playedBest ? nil : best?.promotion,
                 evalAfter: record.color == .white ? playedScore : -playedScore,
                 textPt: pt, textEn: en
             ))
@@ -152,7 +163,8 @@ enum ChessCoach {
             values.isEmpty ? 0 : Int((values.reduce(0, +) / Double(values.count)).rounded())
         }
         return CoachReport(moves: reviews, boards: positions.map(\.board),
-                           accuracyWhite: average(accuracy[.white] ?? []), accuracyBlack: average(accuracy[.black] ?? []))
+                           accuracyWhite: average(accuracy[.white] ?? []), accuracyBlack: average(accuracy[.black] ?? []),
+                           opening: OpeningBook.opening(of: records))
     }
 
     static func grade(loss: Int, playedBest: Bool) -> MoveQuality {

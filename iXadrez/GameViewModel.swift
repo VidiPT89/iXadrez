@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import SwiftUI
+import UIKit
 
 enum GameMode {
     case oneVOne, bot, multiplayer
@@ -8,8 +9,6 @@ enum GameMode {
 
 @MainActor
 final class GameViewModel: ObservableObject {
-    static let botColor: PieceColor = .black
-
     @Published private(set) var game = ChessGame()
     @Published private(set) var pieces: [PieceInstance] = []
     @Published var selected: Square? = nil
@@ -19,6 +18,16 @@ final class GameViewModel: ObservableObject {
     @Published var mode: GameMode = .oneVOne
     @Published var botLevel: BotDifficulty = .medium
     @Published private(set) var thinking: Bool = false
+    /// The side the person plays against the bot.
+    @Published private(set) var playerColor: PieceColor = .white
+    /// What the hint button revealed: the piece to move first, then its destination.
+    @Published private(set) var hint: (from: Square, to: Square?)? = nil
+    @Published private(set) var hintLoading = false
+    @Published private(set) var clock: ClockSetting = .none
+    @Published private(set) var whiteTime: TimeInterval = 0
+    @Published private(set) var blackTime: TimeInterval = 0
+    /// The side that ran out of time, if any.
+    @Published private(set) var flagged: PieceColor? = nil
     @Published var promotionCandidates: [Move]? = nil
     @Published var showResult: Bool = false
     @Published private(set) var canRedo: Bool = false
@@ -34,16 +43,40 @@ final class GameViewModel: ObservableObject {
 
     private var requestToken = UUID()
     private var redoStack: [[MoveRecord]] = []
+    private var hintMove: Move? = nil
+    private var clockTimer: Timer? = nil
+    private var lastTick = Date()
+    /// Whether the game on the board is the one in the saved slot.
+    private var ownsSavedGame = false
 
-    func newGame(mode: GameMode, level: BotDifficulty = .medium, networkColor: PieceColor? = nil) {
+    private var botColor: PieceColor { playerColor.opponent }
+
+    /// Over by the rules, or on time.
+    var isOver: Bool { game.isGameOver || flagged != nil }
+
+    func newGame(mode: GameMode, level: BotDifficulty = .medium, playerColor: PieceColor = .white,
+                 clock: ClockSetting = .none, networkColor: PieceColor? = nil) {
+        setUp(mode: mode, level: level, playerColor: playerColor, clock: clock, networkColor: networkColor)
+        startIfBotMovesFirst()
+    }
+
+    private func setUp(mode: GameMode, level: BotDifficulty, playerColor: PieceColor, clock: ClockSetting, networkColor: PieceColor?) {
         self.mode = mode
         self.botLevel = level
         self.networkColor = networkColor
+        self.playerColor = playerColor
+        self.clock = clock
+        whiteTime = clock.seconds
+        blackTime = clock.seconds
+        flagged = nil
+        ownsSavedGame = false
+        stopClock()
+        clearHint()
         self.multiplayerResult = nil
         onLocalMove = nil
         requestToken = UUID()
         game = ChessGame()
-        flipped = networkColor == .black
+        flipped = networkColor == .black || (mode == .bot && playerColor == .black)
         pieces = PieceInstance.fresh(from: game.board)
         selected = nil
         legalTargets = []
@@ -57,27 +90,147 @@ final class GameViewModel: ObservableObject {
 
     /// Starts a local game from the position reached after `records` — used by the Coach's
     /// "retry this moment" so a player can try the critical position again.
-    func newGame(from records: [MoveRecord], mode: GameMode, level: BotDifficulty) {
-        newGame(mode: mode, level: level)
+    func newGame(from records: [MoveRecord], mode: GameMode, level: BotDifficulty, playerColor: PieceColor = .white) {
+        setUp(mode: mode, level: level, playerColor: playerColor, clock: .none, networkColor: nil)
+        replay(records)
+        saveGame()
+        startIfBotMovesFirst()
+    }
+
+    private func replay(_ records: [MoveRecord]) {
         for record in records {
             game.makeMove(from: record.from, to: record.to, promotion: record.promotion)
         }
         pieces = PieceInstance.fresh(from: game.board)
-        if let last = records.last { lastMove = (last.from, last.to) }
-        if mode == .bot, game.turn == Self.botColor, !game.isGameOver {
-            requestBotMove()
+        markLastMove()
+    }
+
+    private func startIfBotMovesFirst() {
+        if mode == .bot, game.turn == botColor, !isOver { requestBotMove() }
+    }
+
+    private func markLastMove() {
+        lastMove = game.history.last.map { ($0.from, $0.to) }
+    }
+
+    // MARK: Saving
+
+    func resume(_ saved: SavedGame) {
+        setUp(mode: saved.isBot ? .bot : .oneVOne, level: saved.level,
+              playerColor: PieceColor(rawValue: saved.playerColor) ?? .white, clock: saved.clock, networkColor: nil)
+        replay(CoachStore.decode(saved.moves))
+        whiteTime = saved.whiteTime
+        blackTime = saved.blackTime
+        ownsSavedGame = true
+        startIfBotMovesFirst()
+    }
+
+    /// Keeps the local game on disk after every change; a finished or untouched one is not worth resuming.
+    func saveGame() {
+        guard mode != .multiplayer else { return }
+        guard !isOver, !game.history.isEmpty else {
+            // Opening a new board and leaving without a move must not erase the previous game.
+            if ownsSavedGame || isOver { SavedGame.clear() }
+            ownsSavedGame = false
+            return
+        }
+        ownsSavedGame = true
+        SavedGame(moves: CoachStore.encode(game.history), isBot: mode == .bot, level: botLevel, playerColor: playerColor.rawValue,
+                  clock: clock, whiteTime: whiteTime, blackTime: blackTime).store()
+    }
+
+    // MARK: Clock
+
+    /// Runs while the game screen is visible, from White's first move on.
+    func startClock() {
+        guard clock != .none, clockTimer == nil, !isOver, !game.history.isEmpty else { return }
+        lastTick = Date()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        // The default mode pauses while the page scrolls, which would stop the clock.
+        RunLoop.main.add(timer, forMode: .common)
+        clockTimer = timer
+    }
+
+    func stopClock() {
+        clockTimer?.invalidate()
+        clockTimer = nil
+    }
+
+    private func tick(now: Date = Date()) {
+        let elapsed = now.timeIntervalSince(lastTick)
+        lastTick = now
+        spend(elapsed)
+    }
+
+    func spend(_ elapsed: TimeInterval) {
+        guard clock != .none, !isOver else { return }
+        if game.turn == .white { whiteTime = max(0, whiteTime - elapsed) } else { blackTime = max(0, blackTime - elapsed) }
+        let left = game.turn == .white ? whiteTime : blackTime
+        // Once a second, so even a crash can't give time back.
+        if Int(left) != Int(left + elapsed) { saveGame() }
+        guard left <= 0 else { return }
+        flagged = game.turn
+        stopClock()
+        selected = nil
+        legalTargets = []
+        promotionCandidates = nil
+        SoundEngine.shared.playEnd()
+        Haptics.warning()
+        saveGame()
+        showResult = true
+    }
+
+    // MARK: Hint
+
+    /// First tap shows which piece to move; the second, where to.
+    func requestHint() {
+        guard mode == .bot, !thinking, !hintLoading, !isOver, game.turn == playerColor else { return }
+        if let hintMove {
+            hint = (hintMove.from, hintMove.to)
+            return
+        }
+        hintLoading = true
+        let token = requestToken
+        let ply = game.history.count
+        let snapshot = game.clone()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let best = ChessAI.analyse(game: snapshot, timeBudget: 2).best
+            DispatchQueue.main.async {
+                guard let self, self.requestToken == token, self.game.history.count == ply else { return }
+                self.hintLoading = false
+                guard let best else { return }
+                self.hintMove = best
+                self.hint = (best.from, nil)
+                self.selected = nil
+                self.legalTargets = []
+            }
         }
     }
 
+    private func clearHint() {
+        hint = nil
+        hintMove = nil
+        hintLoading = false
+    }
+
+    // MARK: Moves
+
     var statusText: (over: Bool, key: String, winner: PieceColor?) {
+        if let flagged {
+            // Without enough material to ever mate, the side still on the clock only gets a draw.
+            let canMate = game.canPossiblyMate(flagged.opponent)
+            return (true, canMate ? "timeout" : "timeoutDraw", canMate ? flagged.opponent : nil)
+        }
         let s = game.gameStatusText()
         return (s.over, s.key, s.winner)
     }
 
     func tapSquare(_ square: Square) {
-        guard !thinking, !game.isGameOver else { return }
+        guard !thinking, !isOver else { return }
         if mode == .multiplayer, let myColor = networkColor, game.turn != myColor { return }
-        if let sel = selected {
+        if selected != nil {
             let candidates = legalTargets.filter { $0.to == square }
             if !candidates.isEmpty {
                 attemptMove(candidates)
@@ -93,6 +246,33 @@ final class GameViewModel: ObservableObject {
             legalTargets = []
         }
     }
+
+    /// True for the pieces that can be picked up and dragged right now.
+    func canDrag(_ piece: PieceInstance) -> Bool {
+        !thinking && !isOver && piece.color == game.turn && (mode != .multiplayer || networkColor == game.turn)
+    }
+
+    func beginDrag(from square: Square) {
+        guard selected != square, let piece = game.pieceAt(square.r, square.c), piece.color == game.turn else { return }
+        selected = square
+        legalTargets = game.legalMoves(from: square)
+        Haptics.select()
+    }
+
+    /// Drops the dragged piece; an illegal square just sends it back.
+    func endDrag(from: Square, to: Square) {
+        guard !thinking, !isOver, selected == from else { return }
+        let candidates = legalTargets.filter { $0.to == to }
+        if candidates.isEmpty {
+            if to != from { selected = nil; legalTargets = [] }
+            return
+        }
+        animateNextMove = candidates.count > 1
+        attemptMove(candidates)
+    }
+
+    /// A dragged piece is already where it belongs, so it must not slide there again.
+    private var animateNextMove = true
 
     private func attemptMove(_ candidates: [Move]) {
         if candidates.count > 1 {
@@ -110,6 +290,11 @@ final class GameViewModel: ObservableObject {
     }
 
     private func finalize(_ move: Move, isLocal: Bool = true) {
+        // Charge the time since the last tick to whoever is moving; the flag may fall right here.
+        if clockTimer != nil {
+            tick()
+            if isOver { return }
+        }
         let wasCapture = move.capture
         guard let record = game.makeMove(from: move.from, to: move.to, promotion: move.promotion) else { return }
         selected = nil
@@ -117,10 +302,20 @@ final class GameViewModel: ObservableObject {
         lastMove = (move.from, move.to)
         redoStack = []
         canRedo = false
+        clearHint()
 
-        withAnimation(.easeInOut(duration: 0.38)) {
+        let animate = animateNextMove && !UIAccessibility.isReduceMotionEnabled
+        animateNextMove = true
+        withAnimation(animate ? .easeInOut(duration: 0.38) : nil) {
             applyMoveToPieces(move)
         }
+        if clock != .none {
+            if record.color == .white { whiteTime += clock.increment } else { blackTime += clock.increment }
+            startClock()
+        }
+        saveGame()
+        if game.isGameOver { Haptics.success() } else if wasCapture { Haptics.capture() } else { Haptics.move() }
+        announce(record)
 
         if record.status == "check" { SoundEngine.shared.playCheck() }
         else if game.isGameOver { SoundEngine.shared.playEnd() }
@@ -132,12 +327,17 @@ final class GameViewModel: ObservableObject {
             onLocalMove?(record)
         }
         if game.isGameOver {
+            stopClock()
             showResult = true
             return
         }
-        if mode == .bot, game.turn == Self.botColor {
-            requestBotMove()
-        }
+        startIfBotMovesFirst()
+    }
+
+    /// Reads the other side's moves aloud for VoiceOver users, who can't see the piece slide.
+    private func announce(_ record: MoveRecord) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        UIAccessibility.post(notification: .announcement, argument: spokenMove(record, Loc.shared.language))
     }
 
     /// Applies an opponent's move that arrived over the network. Looks the move up via
@@ -180,7 +380,7 @@ final class GameViewModel: ObservableObject {
 
     /// So the bot always feels like it "thought" for a moment, even at Beginner/Easy where
     /// the search itself finishes almost instantly.
-    private static let botMinDelay: TimeInterval = 0.55
+    private nonisolated static let botMinDelay: TimeInterval = 0.55
 
     private func requestBotMove() {
         thinking = true
@@ -202,19 +402,26 @@ final class GameViewModel: ObservableObject {
         }
     }
 
+    /// Plies to take back so it's the player's turn again: their move and the bot's reply, or just
+    /// their own when it ended the game.
+    private var undoCount: Int { game.turn == playerColor ? 2 : 1 }
+
+    var canUndo: Bool { mode == .bot && !thinking && game.history.count >= undoCount }
+
     func undoLastTurn() {
-        guard mode == .bot, !thinking, !game.history.isEmpty else { return }
-        let removeCount = game.history.count % 2 == 0 ? 2 : 1
-        let removed = Array(game.history.suffix(removeCount))
-        redoStack.append(removed)
+        guard canUndo else { return }
+        let removeCount = undoCount
+        redoStack.append(Array(game.history.suffix(removeCount)))
         canRedo = true
         requestToken = UUID()
         game.undoPlies(removeCount)
         pieces = PieceInstance.fresh(from: game.board)
         selected = nil
         legalTargets = []
-        lastMove = nil
+        clearHint()
+        markLastMove()
         showResult = false
+        saveGame()
         SoundEngine.shared.playClick()
     }
 
@@ -225,7 +432,11 @@ final class GameViewModel: ObservableObject {
         }
         canRedo = !redoStack.isEmpty
         pieces = PieceInstance.fresh(from: game.board)
-        if let last = batch.last { lastMove = (last.from, last.to) }
+        selected = nil
+        legalTargets = []
+        clearHint()
+        markLastMove()
+        saveGame()
         SoundEngine.shared.playClick()
     }
 

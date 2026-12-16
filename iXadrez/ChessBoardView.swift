@@ -43,9 +43,16 @@ struct ChessBoardView: View {
     var lastMove: (from: Square, to: Square)? = nil
     var checkSquare: Square? = nil
     /// The Coach's suggested move, outlined in a distinct color from the last move.
-    var hint: (from: Square, to: Square)? = nil
+    var hint: (from: Square, to: Square?)? = nil
     var flipped: Bool = false
     var onTap: (Square) -> Void = { _ in }
+    /// Which pieces can be picked up; none by default, so read-only boards stay still.
+    var canDrag: (PieceInstance) -> Bool = { _ in false }
+    var onDragStart: (Square) -> Void = { _ in }
+    var onDrop: (_ from: Square, _ to: Square) -> Void = { _, _ in }
+
+    @ObservedObject private var loc = Loc.shared
+    @GestureState private var drag: (id: UUID, offset: CGSize)? = nil
 
     private let goldColor = Theme.gold
 
@@ -67,8 +74,15 @@ struct ChessBoardView: View {
                 }
 
                 ForEach(pieces) { piece in
+                    let dragging = drag?.id == piece.id
                     pieceView(piece, cellSize: cell)
+                        .scaleEffect(dragging ? 1.35 : 1)
+                        .offset(dragging ? drag!.offset : .zero)
                         .position(position(for: piece.square, cellSize: cell))
+                        .zIndex(dragging ? 1 : 0)
+                        .gesture(dragGesture(piece, cellSize: cell), including: canDrag(piece) ? .all : .none)
+                        .allowsHitTesting(canDrag(piece))
+                        .accessibilityHidden(true)
                 }
             }
             .frame(width: size, height: size)
@@ -77,6 +91,20 @@ struct ChessBoardView: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .aspectRatio(1, contentMode: .fit)
+    }
+
+    /// Only pieces that can move take the drag, so swiping elsewhere on the board still scrolls the page.
+    private func dragGesture(_ piece: PieceInstance, cellSize: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .updating($drag) { value, state, _ in state = (piece.id, value.translation) }
+            .onChanged { _ in if selected != piece.square { onDragStart(piece.square) } }
+            .onEnded { value in
+                let start = position(for: piece.square, cellSize: cellSize)
+                let col = Int(((start.x + value.translation.width) / cellSize).rounded(.down))
+                let row = Int(((start.y + value.translation.height) / cellSize).rounded(.down))
+                guard (0..<8).contains(row), (0..<8).contains(col) else { return }
+                onDrop(piece.square, flipped ? Square(r: 7 - row, c: 7 - col) : Square(r: row, c: col))
+            }
     }
 
     private func position(for square: Square, cellSize: CGFloat) -> CGPoint {
@@ -91,10 +119,13 @@ struct ChessBoardView: View {
             .resizable()
             .scaledToFit()
             .foregroundStyle(piece.color == .white ? whitePieceGradient : blackPieceGradient)
+            // A faint light rim keeps the black pieces readable on the dark squares.
+            .shadow(color: piece.color == .black ? Theme.squareLight.opacity(0.75) : .clear, radius: 0.8)
             .shadow(color: .black.opacity(0.55), radius: 1.5, x: 0, y: 2)
             .padding(cellSize * 0.13)
             .frame(width: cellSize, height: cellSize)
-            .allowsHitTesting(false)
+            .contentShape(Rectangle())
+            .onTapGesture { onTap(piece.square) }
     }
 
     @ViewBuilder
@@ -133,7 +164,31 @@ struct ChessBoardView: View {
             }
         }
         .frame(width: cellSize, height: cellSize)
+        .overlay(alignment: .topLeading) {
+            if c == (flipped ? 7 : 0) { coordinate("\(8 - r)", isLight, cellSize) }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if r == (flipped ? 0 : 7) { coordinate(String(sq.name.prefix(1)), isLight, cellSize) }
+        }
         .contentShape(Rectangle())
         .onTapGesture { onTap(sq) }
+        .accessibilityElement()
+        .accessibilityLabel(spokenSquare(sq))
+        .accessibilityValue(isSelected ? loc.t("a11ySelected") : (target == nil ? "" : loc.t(target!.capture ? "a11yCapture" : "a11yTarget")))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onTap(sq) }
+        .accessibilityIdentifier("sq-\(sq.name)")
+    }
+
+    private func coordinate(_ text: String, _ isLight: Bool, _ cellSize: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: cellSize * 0.2, weight: .bold))
+            .foregroundColor(isLight ? Theme.squareDark2 : Theme.squareLight)
+            .padding(cellSize * 0.05)
+    }
+
+    private func spokenSquare(_ square: Square) -> String {
+        guard let piece = pieces.first(where: { $0.square == square }) else { return "\(square.name), \(loc.t("a11yEmpty"))" }
+        return "\(square.name), \(spokenPiece(piece.type, piece.color, loc.language))"
     }
 }

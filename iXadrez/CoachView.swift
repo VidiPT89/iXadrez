@@ -6,6 +6,7 @@ struct CoachView: View {
     let records: [MoveRecord]
     /// The color the user played; nil when both sides were played on this device.
     let playerColor: PieceColor?
+    var onTrain: () -> Void = {}
     var onRetry: (([MoveRecord]) -> Void)? = nil
     var onBack: () -> Void
 
@@ -13,6 +14,7 @@ struct CoachView: View {
     @State private var progress: Double = 0
     /// Selected ply; -1 is the starting position.
     @State private var ply: Int = -1
+    @State private var confirmRetry = false
 
     var body: some View {
         ScrollView {
@@ -23,11 +25,20 @@ struct CoachView: View {
                 }
                 if let report {
                     summaryCard(report)
+                    graphCard(report)
                     board(report)
                     navigation(report)
                     explanationCard(report)
                     keyMomentsCard(report)
                     allMovesCard(report)
+                    HStack(spacing: 10) {
+                        if report.moves.contains(where: { isMine($0) && $0.quality >= .mistake }) {
+                            Button(loc.t("modeTraining")) { onTrain() }.buttonStyle(GhostButtonStyle())
+                        }
+                        ShareLink(item: pgn) { Text(loc.t("coachExport")) }
+                            .buttonStyle(GhostButtonStyle())
+                            .accessibilityIdentifier("export-pgn")
+                    }
                 } else {
                     VStack(spacing: 12) {
                         ProgressView(value: progress).tint(Theme.gold)
@@ -52,6 +63,7 @@ struct CoachView: View {
             }
             DispatchQueue.main.async {
                 CoachStore.shared.save(report: result, records: records, playerColor: playerColor)
+                TrainingStore.shared.add(from: result, records: records, playerColor: playerColor)
                 report = result
                 ply = result.moves.firstIndex { isMine($0) && $0.quality >= .mistake } ?? -1
             }
@@ -62,7 +74,26 @@ struct CoachView: View {
         playerColor == nil || move.record.color == playerColor
     }
 
+    private var pgn: String {
+        func name(_ color: PieceColor) -> String { playerColor == color ? loc.t("coachYou") : loc.t(color == .white ? "whitePlayer" : "blackPlayer") }
+        return PGN.export(records, white: name(.white), black: name(.black))
+    }
+
     // MARK: Cards
+
+    private func graphCard(_ report: CoachReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let opening = report.opening {
+                Text(opening.name(loc.language)).font(Theme.sora(14, weight: .semibold)).foregroundColor(Theme.goldSoft)
+            }
+            sectionTitle(loc.t("coachGraph"))
+            EvalGraph(moves: report.moves, ply: $ply)
+            Text(loc.t("coachGraphHelp")).font(Theme.sora(11)).foregroundColor(Theme.inkDim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(panel)
+    }
 
     private func summaryCard(_ report: CoachReport) -> some View {
         HStack(spacing: 12) {
@@ -97,7 +128,7 @@ struct CoachView: View {
         // With a suggestion, show the position before the move: the played move in gold, the better one in green.
         let showBefore = move?.bestFrom != nil
         let boardIndex = move == nil ? 0 : (showBefore ? ply : ply + 1)
-        let hint = move.flatMap { m in m.bestFrom.flatMap { from in m.bestTo.map { (from, $0) } } }
+        let hint: (from: Square, to: Square?)? = move.flatMap { m in m.bestFrom.flatMap { from in m.bestTo.map { (from, $0) } } }
         return VStack(spacing: 6) {
             ChessBoardView(
                 pieces: PieceInstance.fresh(from: report.boards[boardIndex]),
@@ -138,8 +169,14 @@ struct CoachView: View {
                 Text("\(loc.t("coachEval")): \(String(format: "%+.1f", Double(move.evalAfter) / 100))")
                     .font(Theme.sora(12)).foregroundColor(Theme.inkDim)
                 if let onRetry, isMine(move), move.quality >= .inaccuracy {
-                    Button(loc.t("coachRetry")) { onRetry(Array(records.prefix(ply))) }
+                    Button(loc.t("coachRetry")) {
+                        if SavedGame.load() == nil { onRetry(Array(records.prefix(ply))) } else { confirmRetry = true }
+                    }
                         .buttonStyle(GhostButtonStyle())
+                        .confirmationDialog(loc.t("replaceSaved"), isPresented: $confirmRetry, titleVisibility: .visible) {
+                            Button(loc.t("replaceSavedYes"), role: .destructive) { onRetry(Array(records.prefix(ply))) }
+                            Button(loc.t("cancelBtn"), role: .cancel) {}
+                        }
                         .padding(.top, 4)
                 }
             } else {

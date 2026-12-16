@@ -32,6 +32,8 @@ enum Theme {
 }
 
 struct GhostButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.sora(15, weight: .semibold))
@@ -43,5 +45,27 @@ struct GhostButtonStyle: ButtonStyle {
                     .fill(configuration.isPressed ? Theme.gold.opacity(0.12) : Color.clear)
                     .overlay(Capsule().stroke(configuration.isPressed ? Theme.gold : Theme.panelBorder, lineWidth: 1))
             )
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+/// The one main action of a screen.
+struct GoldButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Theme.sora(16, weight: .bold))
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .foregroundColor(Theme.bg)
+            .background(Capsule().fill(Theme.gold.opacity(configuration.isPressed ? 0.75 : 1)))
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+struct PanelBackground: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16).fill(Theme.panel).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.panelBorder, lineWidth: 1))
     }
 }

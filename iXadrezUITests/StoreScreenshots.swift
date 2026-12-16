@@ -19,6 +19,7 @@ final class StoreScreenshots: XCTestCase {
 
         // 2. The Coach reviewing a game where Black hangs the queen (3...Qg5) and White misses it (4.a3)
         app.buttons["mode-1v1"].tap()
+        app.buttons["clock-none"].tap()
         let coachBoard = app.otherElements["chess-board"]
         XCTAssertTrue(coachBoard.waitForExistence(timeout: 5))
         for (from, to) in [("e2", "e4"), ("e7", "e5"), ("g1", "f3"), ("d8", "g5"), ("a2", "a3"), ("g5", "d2")] {
@@ -33,6 +34,7 @@ final class StoreScreenshots: XCTestCase {
 
         // 3. The Coach's progress page, now holding that review
         app = launch(lang: lang)
+        reach(app.buttons["mode-coach"])
         app.buttons["mode-coach"].tap()
         sleep(1)
         shot(app, "\(lang)-3-progress")
@@ -52,6 +54,7 @@ final class StoreScreenshots: XCTestCase {
 
         // 5. Tutorial, with the knight's moves highlighted
         app = launch(lang: lang)
+        reach(app.buttons["mode-tutorial"])
         app.buttons["mode-tutorial"].tap()
         let lessonBoard = app.otherElements["chess-board"]
         XCTAssertTrue(lessonBoard.waitForExistence(timeout: 5))
@@ -60,23 +63,43 @@ final class StoreScreenshots: XCTestCase {
 
         // 6. Multiplayer lobby
         app = launch(lang: lang)
+        reach(app.buttons["mode-multiplayer"])
         app.buttons["mode-multiplayer"].tap()
         let name = app.textFields["mp-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
         name.typeText((lang == "pt" ? "Vidi" : "Alex") + "\n") // return dismisses the keyboard
         shot(app, "\(lang)-6-multiplayer")
+
+        // 7. An exercise to solve
+        app = launch(lang: lang)
+        app.buttons["mode-training"].tap()
+        XCTAssertTrue(app.otherElements["training-board"].waitForExistence(timeout: 5))
+        shot(app, "\(lang)-7-training")
     }
 
     private func launch(lang: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.terminate()
-        app.launchArguments = ["-xadrez-lang", lang, "-playerName", ""]
+        app.launchArguments = ["-xadrez-lang", lang, "-playerName", "", "-xadrez-bot-side", "w",
+                               "-xadrez-saved-game", "none", "-xadrez-training", "none"] // ignore what earlier runs saved
         app.launch()
         let skip = app.buttons["intro-skip"]
         if skip.waitForExistence(timeout: 5) { skip.tap() }
         XCTAssertTrue(app.buttons["mode-bot"].waitForExistence(timeout: 5))
         return app
+    }
+
+    /// Scrolls the menu until the card is on screen.
+    private func reach(_ element: XCUIElement) {
+        for _ in 0..<6 where !element.isHittable { app(scrollBy: 0.3) }
+        XCTAssertTrue(element.isHittable)
+    }
+
+    private func app(scrollBy amount: CGFloat) {
+        let app = XCUIApplication()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8 - amount)))
     }
 
     /// Taps a square ("e2") on a board shown from White's side.

@@ -475,6 +475,30 @@ final class ChessGame {
         return minors.allSatisfy { $0.type == .bishop && $0.squareColor == minors[0].squareColor }
     }
 
+    /// Whether `color` has any material a mate could come from — a lone king or single minor piece can't.
+    func canPossiblyMate(_ color: PieceColor) -> Bool {
+        let own = board.joined().compactMap { $0 }.filter { $0.color == color && $0.type != .king }
+        return own.count > 1 || own.contains { $0.type != .bishop && $0.type != .knight }
+    }
+
+    /// What `color` has captured so far, most valuable first.
+    func captured(by color: PieceColor) -> [PieceType] {
+        let start: [(PieceType, Int)] = [(.queen, 1), (.rook, 2), (.bishop, 2), (.knight, 2), (.pawn, 8)]
+        let left = board.joined().compactMap { $0 }.filter { $0.color == color.opponent }
+        // Promoted pawns left the board without being captured.
+        let promoted = history.filter { $0.color == color.opponent && $0.promotion != nil }.compactMap(\.promotion)
+        return start.flatMap { type, count -> [PieceType] in
+            let total = count + (type == .pawn ? -promoted.count : promoted.filter { $0 == type }.count)
+            return Array(repeating: type, count: max(0, total - left.filter { $0.type == type }.count))
+        }
+    }
+
+    /// Material balance in pawns from `color`'s point of view.
+    func materialLead(for color: PieceColor) -> Int {
+        let points: [PieceType: Int] = [.pawn: 1, .knight: 3, .bishop: 3, .rook: 5, .queen: 9]
+        return board.joined().compactMap { $0 }.reduce(0) { $0 + ($1.color == color ? 1 : -1) * (points[$1.type] ?? 0) }
+    }
+
     func gameStatusText() -> GameStatus {
         switch result {
         case .checkmate: return GameStatus(over: true, key: "checkmate", winner: winner)
