@@ -5,14 +5,39 @@ let pieceImageName: [PieceType: String] = [
     .bishop: "piece_b", .knight: "piece_n", .pawn: "piece_p",
 ]
 
-let whitePieceGradient = LinearGradient(
-    colors: [Color(red: 0.992, green: 0.976, blue: 0.933), Color(red: 0.914, green: 0.788, blue: 0.416)],
-    startPoint: .top, endPoint: .bottom
-)
-let blackPieceGradient = LinearGradient(
-    colors: [Color(red: 0.227, green: 0.188, blue: 0.125), Color(red: 0.051, green: 0.043, blue: 0.024)],
-    startPoint: .top, endPoint: .bottom
-)
+let whitePieceGradient = LinearGradient(colors: [.white, Color(hex: 0xD3D7E4)], startPoint: .top, endPoint: .bottom)
+let blackPieceGradient = LinearGradient(colors: [Color(hex: 0x4A4F5E), Color(hex: 0x14151B)], startPoint: .top, endPoint: .bottom)
+
+/// The fill of a piece: its gradient, shaded from inside so the flat silhouette reads as a solid
+/// object lit from the top left.
+func pieceStyle(_ color: PieceColor, size: CGFloat) -> AnyShapeStyle {
+    if color == .white {
+        return AnyShapeStyle(whitePieceGradient
+            .shadow(.inner(color: Color(hex: 0x4A5070, opacity: 0.6), radius: size * 0.06, x: -size * 0.045, y: -size * 0.06)))
+    }
+    return AnyShapeStyle(blackPieceGradient
+        .shadow(.inner(color: Color.white.opacity(0.42), radius: size * 0.045, x: size * 0.04, y: size * 0.055)))
+}
+
+/// One piece drawn on its own, outside the board: captured pieces, promotion choices, avatars.
+struct PieceIcon: View {
+    let type: PieceType
+    let color: PieceColor
+    var size: CGFloat = 24
+
+    var body: some View {
+        Image(pieceImageName[type] ?? "piece_p")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(pieceStyle(color, size: size))
+            // A rim of the opposite tone keeps either color readable on the surfaces of the app, dark or light.
+            .shadow(color: color == .white ? Color(hex: 0x14151B).opacity(0.9) : Color.white.opacity(0.95), radius: 0.6)
+            .shadow(color: color == .white ? .clear : Color.white.opacity(0.55), radius: 1.4)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
 
 /// A single on-board piece with a stable identity, so SwiftUI can animate it sliding
 /// from its old square to its new one instead of popping in and out.
@@ -35,16 +60,18 @@ struct PieceInstance: Identifiable, Equatable {
     }
 }
 
-/// Reusable 8x8 board renderer, shared by the main game screen and the tutorial lessons.
+/// Reusable 8x8 board renderer, shared by the game, the Coach, the exercises and the lessons.
 struct ChessBoardView: View {
     let pieces: [PieceInstance]
     var selected: Square? = nil
     var legalTargets: [Move] = []
     var lastMove: (from: Square, to: Square)? = nil
     var checkSquare: Square? = nil
-    /// The Coach's suggested move, outlined in a distinct color from the last move.
+    /// A suggested move: the piece to move in green and, once the destination is known, an arrow to it.
     var hint: (from: Square, to: Square?)? = nil
     var flipped: Bool = false
+    /// A small picture of a position: no coordinates, no touches, nothing for VoiceOver.
+    var decorative: Bool = false
     var onTap: (Square) -> Void = { _ in }
     /// Which pieces can be picked up; none by default, so read-only boards stay still.
     var canDrag: (PieceInstance) -> Bool = { _ in false }
@@ -52,14 +79,20 @@ struct ChessBoardView: View {
     var onDrop: (_ from: Square, _ to: Square) -> Void = { _, _ in }
 
     @ObservedObject private var loc = Loc.shared
+    @ObservedObject private var settings = AppSettings.shared
     @GestureState private var drag: (id: UUID, offset: CGSize)? = nil
 
-    private let goldColor = Theme.gold
+    private static let lastMoveTint = Color(hex: 0xFFD84D)
+    private static let mark = Color(hex: 0x0B0C10)
+    // The marks on the board keep their colors in the light appearance: the squares don't change with it.
+    private static let selectedTint = Color(hex: 0x41D6F7)
+    private static let hintTint = Color(hex: 0x4ADE9A)
 
     var body: some View {
         GeometryReader { geo in
             let size = min(geo.size.width, geo.size.height)
             let cell = size / 8
+            let radius = max(4, size * 0.028)
 
             ZStack {
                 VStack(spacing: 0) {
@@ -71,6 +104,10 @@ struct ChessBoardView: View {
                             }
                         }
                     }
+                }
+
+                if let hint, let to = hint.to {
+                    arrow(from: position(for: hint.from, cellSize: cell), to: position(for: to, cellSize: cell), cell: cell)
                 }
 
                 ForEach(pieces) { piece in
@@ -86,11 +123,14 @@ struct ChessBoardView: View {
                 }
             }
             .frame(width: size, height: size)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(goldColor, lineWidth: 3))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: .black.opacity(decorative ? 0.25 : 0.45), radius: decorative ? 6 : 18, x: 0, y: decorative ? 3 : 10)
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .aspectRatio(1, contentMode: .fit)
+        .allowsHitTesting(!decorative)
+        .accessibilityHidden(decorative)
     }
 
     /// Only pieces that can move take the drag, so swiping elsewhere on the board still scrolls the page.
@@ -112,17 +152,41 @@ struct ChessBoardView: View {
         return CGPoint(x: (CGFloat(c) + 0.5) * cellSize, y: (CGFloat(r) + 0.5) * cellSize)
     }
 
+    private func arrow(from: CGPoint, to: CGPoint, cell: CGFloat) -> some View {
+        let angle = atan2(to.y - from.y, to.x - from.x)
+        let head = cell * 0.42
+        // The shaft stops where the head begins, so the tip stays sharp.
+        let shaftEnd = CGPoint(x: to.x - cos(angle) * head * 0.8, y: to.y - sin(angle) * head * 0.8)
+        return ZStack {
+            Path { p in
+                p.move(to: from)
+                p.addLine(to: shaftEnd)
+            }
+            .stroke(Self.hintTint, style: StrokeStyle(lineWidth: cell * 0.17, lineCap: .round))
+            Path { p in
+                p.move(to: to)
+                p.addLine(to: CGPoint(x: to.x - cos(angle - 0.5) * head, y: to.y - sin(angle - 0.5) * head))
+                p.addLine(to: CGPoint(x: to.x - cos(angle + 0.5) * head, y: to.y - sin(angle + 0.5) * head))
+                p.closeSubpath()
+            }
+            .fill(Self.hintTint)
+        }
+        .opacity(0.88)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     private func pieceView(_ piece: PieceInstance, cellSize: CGFloat) -> some View {
         Image(pieceImageName[piece.type] ?? "piece_p")
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .foregroundStyle(piece.color == .white ? whitePieceGradient : blackPieceGradient)
-            // A faint light rim keeps the black pieces readable on the dark squares.
-            .shadow(color: piece.color == .black ? Theme.squareLight.opacity(0.75) : .clear, radius: 0.8)
-            .shadow(color: .black.opacity(0.55), radius: 1.5, x: 0, y: 2)
-            .padding(cellSize * 0.13)
+            .foregroundStyle(pieceStyle(piece.color, size: cellSize * 0.8))
+            // A thin rim of the opposite tone, then a soft drop shadow that lifts the piece off the square.
+            .shadow(color: piece.color == .white ? Color(hex: 0x14151B).opacity(0.9) : Color.white.opacity(0.7), radius: 0.5)
+            .shadow(color: .black.opacity(0.35), radius: 1.5, x: 0, y: 1.5)
+            .padding(cellSize * 0.1)
             .frame(width: cellSize, height: cellSize)
             .contentShape(Rectangle())
             .onTapGesture { onTap(piece.square) }
@@ -137,54 +201,64 @@ struct ChessBoardView: View {
         let isCheck = checkSquare == sq
         let isHint = hint.map { $0.from == sq || $0.to == sq } ?? false
         let target = legalTargets.first { $0.to == sq }
+        let theme = settings.boardTheme
+        let showMark = settings.showLegalMoves
 
-        ZStack {
-            LinearGradient(
-                colors: isLight ? [Theme.squareLight, Theme.squareLight2] : [Theme.squareDark, Theme.squareDark2],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
+        let square = ZStack {
+            isLight ? theme.light : theme.dark
 
             if isSelected {
-                Rectangle().stroke(goldColor, lineWidth: 4)
-            } else if isCheck {
-                Rectangle().stroke(Theme.danger, lineWidth: 4)
+                Self.selectedTint.opacity(0.62)
             } else if isHint {
-                Rectangle().stroke(Theme.hint, lineWidth: 4)
-                Rectangle().fill(Theme.hint.opacity(0.22))
+                Self.hintTint.opacity(0.58)
             } else if isLast {
-                Rectangle().stroke(goldColor.opacity(0.5), lineWidth: 4)
+                Self.lastMoveTint.opacity(0.48)
+            }
+            if isCheck {
+                RadialGradient(colors: [Color(hex: 0xFF3B4E), Color(hex: 0xFF3B4E, opacity: 0.55), .clear],
+                               center: .center, startRadius: 0, endRadius: cellSize * 0.62)
             }
 
-            if let target {
+            if let target, showMark {
                 if target.capture {
-                    Circle().stroke(Theme.danger, lineWidth: 4).padding(cellSize * 0.08)
+                    Circle().stroke(Self.mark.opacity(0.3), lineWidth: cellSize * 0.085).padding(cellSize * 0.045)
                 } else {
-                    Circle().fill(goldColor.opacity(0.55)).frame(width: cellSize * 0.26, height: cellSize * 0.26)
+                    Circle().fill(Self.mark.opacity(0.26)).frame(width: cellSize * 0.3, height: cellSize * 0.3)
                 }
             }
         }
         .frame(width: cellSize, height: cellSize)
         .overlay(alignment: .topLeading) {
-            if c == (flipped ? 7 : 0) { coordinate("\(8 - r)", isLight, cellSize) }
+            if showsCoordinates, c == (flipped ? 7 : 0) { coordinate("\(8 - r)", isLight, cellSize) }
         }
         .overlay(alignment: .bottomTrailing) {
-            if r == (flipped ? 0 : 7) { coordinate(String(sq.name.prefix(1)), isLight, cellSize) }
+            if showsCoordinates, r == (flipped ? 0 : 7) { coordinate(String(sq.name.prefix(1)), isLight, cellSize) }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { onTap(sq) }
-        .accessibilityElement()
-        .accessibilityLabel(spokenSquare(sq))
-        .accessibilityValue(isSelected ? loc.t("a11ySelected") : (target == nil ? "" : loc.t(target!.capture ? "a11yCapture" : "a11yTarget")))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { onTap(sq) }
-        .accessibilityIdentifier("sq-\(sq.name)")
+
+        if decorative {
+            square
+        } else {
+            square
+                .contentShape(Rectangle())
+                .onTapGesture { onTap(sq) }
+                .accessibilityElement()
+                .accessibilityLabel(spokenSquare(sq))
+                .accessibilityValue(isSelected ? loc.t("a11ySelected") : (target == nil ? "" : loc.t(target!.capture ? "a11yCapture" : "a11yTarget")))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onTap(sq) }
+                .accessibilityIdentifier("sq-\(sq.name)")
+        }
     }
 
+    private var showsCoordinates: Bool { settings.showCoordinates && !decorative }
+
     private func coordinate(_ text: String, _ isLight: Bool, _ cellSize: CGFloat) -> some View {
-        Text(text)
-            .font(.system(size: cellSize * 0.2, weight: .bold))
-            .foregroundColor(isLight ? Theme.squareDark2 : Theme.squareLight)
-            .padding(cellSize * 0.05)
+        let theme = settings.boardTheme
+        return Text(text)
+            .font(.system(size: cellSize * 0.2, weight: .bold, design: .rounded))
+            .foregroundColor(isLight ? theme.dark : theme.light)
+            .padding(.horizontal, cellSize * 0.06)
+            .padding(.vertical, cellSize * 0.03)
     }
 
     private func spokenSquare(_ square: Square) -> String {

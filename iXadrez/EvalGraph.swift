@@ -14,17 +14,27 @@ struct EvalGraph: View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
+                // White's share of the game, filled from the bottom up to the line.
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: size.height))
+                    p.addLine(to: CGPoint(x: 0, y: size.height / 2))
+                    for i in moves.indices { p.addLine(to: point(i, size)) }
+                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    p.closeSubpath()
+                }
+                .fill(Theme.inkFaint.opacity(0.2))
+
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: size.height / 2))
                     p.addLine(to: CGPoint(x: size.width, y: size.height / 2))
                 }
-                .stroke(Theme.panelBorder, lineWidth: 1)
+                .stroke(Theme.inkFaint.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: size.height / 2))
                     for i in moves.indices { p.addLine(to: point(i, size)) }
                 }
-                .stroke(Theme.gold, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
 
                 if moves.indices.contains(ply) {
                     let here = point(ply, size)
@@ -32,15 +42,15 @@ struct EvalGraph: View {
                         p.move(to: CGPoint(x: here.x, y: 0))
                         p.addLine(to: CGPoint(x: here.x, y: size.height))
                     }
-                    .stroke(Theme.inkDim, lineWidth: 1)
+                    .stroke(Theme.ink.opacity(0.45), lineWidth: 1)
                 }
 
                 ForEach(moves.filter { $0.quality >= .mistake || $0.id == ply }) { move in
                     Circle()
-                        .fill(move.quality >= .mistake ? CoachView.color(move.quality) : Theme.gold)
-                        .frame(width: 8, height: 8)
+                        .fill(move.quality >= .mistake ? CoachView.color(move.quality) : Theme.ink)
+                        .frame(width: 9, height: 9)
                         .padding(2)
-                        .background(Circle().fill(Theme.panel))
+                        .background(Circle().fill(Theme.surface))
                         .position(point(move.id, size))
                 }
             }
@@ -50,7 +60,9 @@ struct EvalGraph: View {
                 ply = min(moves.count - 1, max(0, i))
             })
         }
-        .frame(height: 96)
+        .frame(height: 104)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.bg.opacity(0.6)))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement()
         .accessibilityLabel(loc.t("coachGraph"))
         .accessibilityValue(moves.indices.contains(ply) ? "\(sanText(moves[ply].record.san, loc.language)), \(String(format: "%+.1f", Double(moves[ply].evalAfter) / 100))" : "")
@@ -66,6 +78,6 @@ struct EvalGraph: View {
 
     private func point(_ i: Int, _ size: CGSize) -> CGPoint {
         CGPoint(x: size.width * Double(i + 1) / Double(max(1, moves.count)),
-                y: size.height * (1 - height(moves[i].evalAfter)))
+                y: size.height * (0.06 + 0.88 * (1 - height(moves[i].evalAfter))))
     }
 }

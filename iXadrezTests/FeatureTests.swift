@@ -140,6 +140,46 @@ final class GameViewModelTests: XCTestCase {
         XCTAssertEqual(vm.game.history.count, 3)
     }
 
+    func testTakingBackOnASharedDeviceGoesOneMoveAtATimeAndNeverWithAClock() async throws {
+        let vm = GameViewModel()
+        vm.newGame(mode: .oneVOne)
+        XCTAssertFalse(vm.canUndo)
+        play(vm, "e2", "e4")
+        play(vm, "e7", "e5")
+        vm.undoLastTurn()
+        XCTAssertEqual(vm.game.history.count, 1)
+        XCTAssertEqual(vm.game.turn, .black)
+        vm.redoLastTurn()
+        XCTAssertEqual(vm.game.history.count, 2)
+        XCTAssertFalse(vm.canRedo)
+
+        vm.newGame(mode: .oneVOne, clock: .five)
+        play(vm, "e2", "e4")
+        XCTAssertFalse(vm.canUndo, "the clock can't give back the time spent")
+        vm.undoLastTurn()
+        XCTAssertEqual(vm.game.history.count, 1)
+        vm.stopClock()
+
+        vm.newGame(mode: .multiplayer, networkColor: .white)
+        play(vm, "e2", "e4")
+        XCTAssertFalse(vm.canUndo)
+
+        // Against the bot the clock runs for both, and a timed game can't be taken back either.
+        vm.newGame(mode: .bot, level: .beginner, playerColor: .white, clock: .five)
+        play(vm, "e2", "e4")
+        try await waitForBot(vm)
+        XCTAssertEqual(vm.game.history.count, 2)
+        XCTAssertFalse(vm.canUndo)
+        vm.spend(400)
+        XCTAssertEqual(vm.statusText.key, "timeout")
+        XCTAssertEqual(vm.statusText.winner, .black)
+        play(vm, "d2", "d4")
+        XCTAssertEqual(vm.game.history.count, 2, "no moves after the flag")
+        XCTAssertTrue(vm.claimResult())
+        XCTAssertFalse(vm.claimResult(), "one result per game")
+        vm.stopClock()
+    }
+
     func testGameIsSavedAndResumed() async throws {
         let vm = GameViewModel()
         vm.newGame(mode: .bot, level: .easy, playerColor: .white)

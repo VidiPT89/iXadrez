@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct Lesson {
+struct Lesson {
     let titlePt: String, titleEn: String
     let textPt: String, textEn: String
     let setup: () -> ChessGame
@@ -32,7 +32,7 @@ private func customGame(_ pieces: [(String, PieceType, PieceColor)], turn: Piece
     return g
 }
 
-private let lessons: [Lesson] = [
+let lessons: [Lesson] = [
     Lesson(
         titlePt: "1. Como as peças se movem", titleEn: "1. How the pieces move",
         textPt: "Cada peça move-se de forma diferente. O peão avança uma casa (duas no primeiro lance) e captura na diagonal. O cavalo salta em 'L'. O bispo move-se na diagonal. A torre move-se em linha reta. A dama combina torre e bispo. O rei move-se uma casa em qualquer direção.\n\nToca numa peça do tabuleiro para veres exatamente para onde ela pode ir.",
@@ -82,12 +82,24 @@ private let lessons: [Lesson] = [
     ),
 ]
 
+/// Which lessons the player has completed, kept between sessions.
+enum LessonProgress {
+    static let key = "xadrez-lessons-done"
+
+    static func done(_ raw: String) -> Set<Int> { Set(raw.split(separator: ",").compactMap { Int($0) }) }
+
+    static func adding(_ index: Int, to raw: String) -> String {
+        done(raw).union([index]).sorted().map(String.init).joined(separator: ",")
+    }
+}
+
 struct TutorialView: View {
     @ObservedObject var loc = Loc.shared
+    @AppStorage(LessonProgress.key) private var doneRaw = ""
     var onBackToMenu: () -> Void
 
-    @State private var index = 0
-    @State private var game = lessons[0].setup()
+    @State private var index: Int
+    @State private var game: ChessGame
     @State private var selected: Square? = nil
     @State private var legalTargets: [Move] = []
     @State private var pieces: [PieceInstance] = []
@@ -95,71 +107,106 @@ struct TutorialView: View {
     @State private var outcome: Outcome = .none
     @State private var attempt = 0
 
+    init(startIndex: Int = 0, onBackToMenu: @escaping () -> Void) {
+        let first = lessons.indices.contains(startIndex) ? startIndex : 0
+        _index = State(initialValue: first)
+        _game = State(initialValue: lessons[first].setup())
+        self.onBackToMenu = onBackToMenu
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                HStack {
-                    ForEach(0..<lessons.count, id: \.self) { i in
-                        Button {
-                            select(i)
-                        } label: {
-                            Text("\(i + 1)")
-                                .font(Theme.sora(14, weight: .bold))
-                                .frame(width: 32, height: 32)
-                                .background(Circle().fill(i == index ? Theme.gold : Theme.panel).overlay(Circle().stroke(Theme.panelBorder, lineWidth: 1)))
-                                .foregroundColor(i == index ? Theme.bg : Theme.ink)
-                        }
+        let done = LessonProgress.done(doneRaw)
+        return VStack(spacing: 0) {
+            ScreenHeader(title: loc.t("modeTutorial"), subtitle: "\(index + 1) / \(lessons.count)", onBack: onBackToMenu)
+            HStack(spacing: 6) {
+                ForEach(0..<lessons.count, id: \.self) { i in
+                    Button { select(i) } label: {
+                        Capsule()
+                            .fill(i == index ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(done.contains(i) ? Theme.good.opacity(0.7) : Theme.surfaceHi))
+                            .frame(height: 6)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(lessons[index].title(loc.language))
-                        .font(Theme.soraExtraBold(20))
-                        .foregroundColor(Theme.goldSoft)
-                    Text(lessons[index].text(loc.language))
-                        .font(Theme.sora(14))
-                        .foregroundColor(Theme.inkDim)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.panel).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.panelBorder, lineWidth: 1)))
-
-                ChessBoardView(
-                    pieces: pieces,
-                    selected: selected,
-                    legalTargets: legalTargets,
-                    lastMove: outcome == .none ? nil : game.history.last.map { ($0.from, $0.to) },
-                    onTap: tap,
-                    canDrag: { outcome == .none && $0.color == game.turn },
-                    onDragStart: { if selected != $0 { tap($0) } },
-                    onDrop: { from, to in if to != from { tap(to) } }
-                )
-                .frame(width: lessonBoardSize, height: lessonBoardSize)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("chess-board")
-
-                VStack(spacing: 6) {
-                    Text("🎯 " + lessons[index].goal(loc.language)).font(Theme.sora(15, weight: .bold)).foregroundColor(Theme.ink)
-                    switch outcome {
-                    case .none: Text(loc.t("lessonHintClick")).foregroundColor(Theme.goldSoft)
-                    case .missed: Text(loc.t("lessonMissed")).foregroundColor(Theme.danger)
-                    case .reached: Text("✓ " + loc.t("lessonReached")).foregroundColor(Theme.hint)
-                    }
-                }
-                .font(Theme.sora(13))
-                .multilineTextAlignment(.center)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("lesson-goal")
-
-                HStack(spacing: 10) {
-                    Button(loc.t("prevLesson")) { select(index - 1) }.buttonStyle(GhostButtonStyle()).disabled(index == 0)
-                    Button(loc.t("nextLesson")) { select(index + 1) }.buttonStyle(GhostButtonStyle()).disabled(index == lessons.count - 1)
-                    Button(loc.t("backToMenu")) { onBackToMenu() }.buttonStyle(GhostButtonStyle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lessons[i].title(loc.language))
+                    .accessibilityAddTraits(i == index ? [.isSelected] : [])
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .readable()
+
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(lessons[index].title(loc.language))
+                                .font(Theme.font(22, .heavy))
+                                .foregroundColor(Theme.ink)
+                            Text(lessons[index].text(loc.language))
+                                .font(Theme.font(15))
+                                .foregroundColor(Theme.inkDim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .card()
+
+                        goalCard
+
+                        ChessBoardView(
+                            pieces: pieces,
+                            selected: selected,
+                            legalTargets: legalTargets,
+                            lastMove: outcome == .none ? nil : game.history.last.map { ($0.from, $0.to) },
+                            onTap: tap,
+                            canDrag: { outcome == .none && $0.color == game.turn },
+                            onDragStart: { if selected != $0 { tap($0) } },
+                            onDrop: { from, to in if to != from { tap(to) } }
+                        )
+                        .frame(width: max(160, min(geo.size.width - 32, 520)), height: max(160, min(geo.size.width - 32, 520)))
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("chess-board")
+
+                        HStack(spacing: 10) {
+                            Button(loc.t("prevLesson")) { select(index - 1) }
+                                .buttonStyle(SecondaryButtonStyle(fullWidth: true)).disabled(index == 0)
+                            if index == lessons.count - 1 {
+                                Button(loc.t("trainFinish")) { onBackToMenu() }.buttonStyle(PrimaryButtonStyle())
+                            } else {
+                                Button(loc.t("nextLesson")) { select(index + 1) }.buttonStyle(PrimaryButtonStyle())
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 28)
+                    .readable()
+                }
+            }
         }
         .onAppear { if pieces.isEmpty { resetBoard() } }
+    }
+
+    private var goalCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: outcome == .reached ? "checkmark.circle.fill" : "target")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(outcome == .reached ? AnyShapeStyle(Theme.good) : AnyShapeStyle(Theme.accent))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(lessons[index].goal(loc.language)).font(Theme.font(16, .bold)).foregroundColor(Theme.ink)
+                switch outcome {
+                case .none: Text(loc.t("lessonHintClick")).foregroundColor(Theme.inkDim)
+                case .missed: Text(loc.t("lessonMissed")).foregroundColor(Theme.danger)
+                case .reached: Text(loc.t("lessonReached")).foregroundColor(Theme.good)
+                }
+            }
+            .font(Theme.font(13))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("lesson-goal")
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: 14, highlighted: outcome == .none)
     }
 
     private func resetBoard() {
@@ -190,6 +237,7 @@ struct TutorialView: View {
             SoundEngine.shared.playMove()
             if lessons[index].reached(game) {
                 outcome = .reached
+                doneRaw = LessonProgress.adding(index, to: doneRaw)
                 Haptics.success()
             } else {
                 outcome = .missed
@@ -207,9 +255,5 @@ struct TutorialView: View {
             selected = nil
             legalTargets = []
         }
-    }
-
-    private var lessonBoardSize: CGFloat {
-        min(UIScreen.main.bounds.width - 40, 520)
     }
 }

@@ -17,7 +17,9 @@ final class TwoDeviceGame: XCTestCase {
         app.launchArguments = ["-xadrez-lang", "en", "-playerName", host ? "Host" : "Guest"]
         app.launch()
         let skip = app.buttons["intro-skip"]
-        if skip.waitForExistence(timeout: 5) { skip.tap() }
+        // The intro leaves by itself after a couple of seconds; tapping it would race with that.
+        _ = skip.waitForExistence(timeout: 5)
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 8))
         let card = app.buttons["mode-multiplayer"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         for _ in 0..<8 where !card.isHittable {
@@ -27,17 +29,17 @@ final class TwoDeviceGame: XCTestCase {
         card.tap()
 
         if host {
-            app.buttons["➕ Create Room"].tap()
+            app.buttons["mp-create"].tap()
             let code = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Z0-9]{6}'")).firstMatch
             XCTAssertTrue(code.waitForExistence(timeout: 30), "no room code")
             print("MP_ROOM=\(code.label)")
         } else {
-            app.buttons["🔑 Join a Room"].tap()
-            let field = app.textFields["ABC123"]
+            app.buttons["mp-join-room"].tap()
+            let field = app.textFields["mp-code"]
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.tap()
             field.typeText(try XCTUnwrap(env["MP_ROOM"]))
-            app.buttons["Join"].tap()
+            app.buttons["mp-join"].tap()
         }
         XCTAssertTrue(app.otherElements["chess-board"].waitForExistence(timeout: 240), "the game never started")
 

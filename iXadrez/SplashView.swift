@@ -1,65 +1,56 @@
 import SwiftUI
 
+/// The opening moment: the mark of the app and what it is for, gone in a couple of seconds.
 struct SplashView: View {
     @ObservedObject var loc = Loc.shared
     var onDismiss: () -> Void
 
-    @State private var progress: CGFloat = 0
-    private let duration: Double = 3.2
+    @State private var shown = false
+    @State private var dismissed = false
+    private let duration: Double = 2.2
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.82).ignoresSafeArea()
+            AppBackground()
 
-            VStack(spacing: 14) {
-                Text("♚").font(Theme.sora(46)).foregroundColor(Theme.gold)
+            VStack(spacing: 18) {
+                Image("Logo")
+                    .resizable()
+                    .frame(width: 124, height: 124)
+                    .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                    .shadow(color: Theme.violet.opacity(0.55), radius: 34)
+                    .scaleEffect(shown ? 1 : 0.82)
+                    .accessibilityHidden(true)
                 Text(loc.t("introTitle"))
-                    .font(Theme.soraExtraBold(28))
-                    .foregroundColor(Theme.goldSoft)
+                    .font(Theme.font(40, .heavy))
+                    .foregroundColor(Theme.ink)
                 Text(loc.t("introText"))
-                    .font(Theme.sora(14))
+                    .font(Theme.font(15))
                     .foregroundColor(Theme.inkDim)
                     .multilineTextAlignment(.center)
-
-                VStack(spacing: 6) {
-                    HStack(spacing: 4) {
-                        Text(loc.t("footerBy")).foregroundColor(Theme.ink)
-                        Text("David Arsénio Martins").fontWeight(.bold).foregroundColor(Theme.ink)
-                    }
-                    .font(Theme.sora(14))
-
-                    HStack(spacing: 8) {
-                        Link("ividi.dev", destination: URL(string: "https://ividi.dev/")!)
-                        Text("·").foregroundColor(Theme.inkDim)
-                        Link("GitHub", destination: URL(string: "https://github.com/VidiPT89/iXadrez")!)
-                    }
-                    .font(Theme.sora(13))
-                    .foregroundColor(Theme.goldSoft)
-                }
-                .padding(.top, 8)
-
-                Button(loc.t("introSkip")) { onDismiss() }
-                    .buttonStyle(GhostButtonStyle())
-                    .accessibilityIdentifier("intro-skip")
-                    .padding(.top, 10)
-
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.panelBorder).frame(height: 3)
-                        Capsule().fill(Theme.gold).frame(width: geo.size.width * progress, height: 3)
-                    }
-                }
-                .frame(height: 3)
-                .padding(.top, 8)
+                    .frame(maxWidth: 320)
             }
             .padding(32)
-            .frame(maxWidth: 380)
-            .background(RoundedRectangle(cornerRadius: 20).fill(Theme.panel).overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.panelBorder, lineWidth: 1)))
-            .padding(24)
+            .opacity(shown ? 1 : 0)
+
+            VStack {
+                Spacer()
+                Button(loc.t("introSkip")) { finish() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("intro-skip")
+                    .padding(.bottom, 28)
+            }
         }
         .onAppear {
-            withAnimation(.linear(duration: duration)) { progress = 1 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { onDismiss() }
+            withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .spring(response: 0.6, dampingFraction: 0.75)) { shown = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { finish() }
         }
+    }
+
+    private func finish() {
+        guard !dismissed else { return }
+        dismissed = true
+        onDismiss()
     }
 }

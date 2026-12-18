@@ -41,18 +41,13 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         CFBundleDisplayName: "Xadrez"
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "2.0"
+        CFBundleVersion: "5"
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations:
           - en
           - pt-PT
         ITSAppUsesNonExemptEncryption: false
-        UIAppFonts:
-          - Sora-Regular.ttf
-          - Sora-SemiBold.ttf
-          - Sora-Bold.ttf
-          - Sora-ExtraBold.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.vidi.iXadrez

@@ -13,29 +13,29 @@ final class StoreScreenshots: XCTestCase {
     func testEnglish() { captureAll(lang: "en") }
 
     private func captureAll(lang: String) {
-        // 1. Menu
-        var app = launch(lang: lang)
-        shot(app, "\(lang)-1-menu")
-
         // 2. The Coach reviewing a game where Black hangs the queen (3...Qg5) and White misses it (4.a3)
+        var app = launch(lang: lang)
         app.buttons["mode-1v1"].tap()
         app.buttons["clock-none"].tap()
+        app.buttons["start-game"].tap()
         let coachBoard = app.otherElements["chess-board"]
         XCTAssertTrue(coachBoard.waitForExistence(timeout: 5))
         for (from, to) in [("e2", "e4"), ("e7", "e5"), ("g1", "f3"), ("d8", "g5"), ("a2", "a3"), ("g5", "d2")] {
             tap(coachBoard, from); tap(coachBoard, to)
             usleep(700_000)
         }
-        app.swipeUp()
         app.buttons["coach-review"].tap()
         XCTAssertTrue(app.otherElements["coach-board"].waitForExistence(timeout: 60))
-        app.swipeUp() // bring the Coach's explanation of the blunder into view
+        // On a phone the board and the explanation of the blunder fit together; a tablet needs a nudge.
+        if UIDevice.current.userInterfaceIdiom == .pad { self.app(scrollBy: 0.2) }
         shot(app, "\(lang)-2-coach")
 
-        // 3. The Coach's progress page, now holding that review
-        app = launch(lang: lang)
-        reach(app.buttons["mode-coach"])
-        app.buttons["mode-coach"].tap()
+        // 1. Home, now with that review and the exercises it left
+        app = launch(lang: lang, keepTraining: true)
+        shot(app, "\(lang)-1-menu")
+
+        // 3. The Coach's progress page
+        app.buttons["tab-coach"].tap()
         sleep(1)
         shot(app, "\(lang)-3-progress")
 
@@ -43,6 +43,7 @@ final class StoreScreenshots: XCTestCase {
         app = launch(lang: lang)
         app.buttons["mode-bot"].tap()
         app.buttons["level-medium"].tap()
+        app.buttons["start-game"].tap()
         let board = app.otherElements["chess-board"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
         for (from, to) in [("e2", "e4"), ("d2", "d4"), ("g1", "f3")] {
@@ -54,8 +55,8 @@ final class StoreScreenshots: XCTestCase {
 
         // 5. Tutorial, with the knight's moves highlighted
         app = launch(lang: lang)
-        reach(app.buttons["mode-tutorial"])
-        app.buttons["mode-tutorial"].tap()
+        app.buttons["tab-learn"].tap()
+        app.buttons["lesson-0"].tap()
         let lessonBoard = app.otherElements["chess-board"]
         XCTAssertTrue(lessonBoard.waitForExistence(timeout: 5))
         tap(lessonBoard, "d4")
@@ -76,16 +77,34 @@ final class StoreScreenshots: XCTestCase {
         app.buttons["mode-training"].tap()
         XCTAssertTrue(app.otherElements["training-board"].waitForExistence(timeout: 5))
         shot(app, "\(lang)-7-training")
+
+        // 8. The light appearance with the classic board
+        app = launch(lang: lang, extra: ["-xadrez-appearance", "light", "-xadrez-board-theme", "classic"])
+        app.buttons["mode-1v1"].tap()
+        app.buttons["clock-ten"].tap()
+        app.buttons["start-game"].tap()
+        let lightBoard = app.otherElements["chess-board"]
+        XCTAssertTrue(lightBoard.waitForExistence(timeout: 5))
+        for (from, to) in [("e2", "e4"), ("e7", "e5"), ("g1", "f3"), ("b8", "c6"), ("f1", "c4"), ("g8", "f6")] {
+            tap(lightBoard, from); tap(lightBoard, to)
+            usleep(700_000)
+        }
+        tap(lightBoard, "d2")
+        shot(app, "\(lang)-8-light")
     }
 
-    private func launch(lang: String) -> XCUIApplication {
+    private func launch(lang: String, keepTraining: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.terminate()
-        app.launchArguments = ["-xadrez-lang", lang, "-playerName", "", "-xadrez-bot-side", "w",
-                               "-xadrez-saved-game", "none", "-xadrez-training", "none"] // ignore what earlier runs saved
+        // Ignore what earlier runs saved.
+        app.launchArguments = ["-xadrez-lang", lang, "-playerName", "", "-xadrez-bot-side", "w", "-xadrez-bot-clock", "none",
+                               "-xadrez-appearance", "dark", "-xadrez-board-theme", "aurora", "-xadrez-saved-game", "none"]
+            + (keepTraining ? [] : ["-xadrez-training", "none"]) + extra
         app.launch()
         let skip = app.buttons["intro-skip"]
-        if skip.waitForExistence(timeout: 5) { skip.tap() }
+        // The intro leaves by itself after a couple of seconds; tapping it would race with that.
+        _ = skip.waitForExistence(timeout: 5)
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.buttons["mode-bot"].waitForExistence(timeout: 5))
         return app
     }

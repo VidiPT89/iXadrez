@@ -14,18 +14,26 @@ struct ImportGameView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Text(loc.t("importTitle")).font(Theme.sora(20, weight: .bold)).foregroundColor(Theme.goldSoft)
-                Text(loc.t("importText")).font(Theme.sora(13)).foregroundColor(Theme.inkDim).multilineTextAlignment(.center)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(loc.t("importTitle")).font(Theme.font(26, .heavy)).foregroundColor(Theme.ink).accessibilityAddTraits(.isHeader)
+                    Text(loc.t("importText")).font(Theme.font(14)).foregroundColor(Theme.inkDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 14)
                 TextEditor(text: $text)
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(Theme.mono(13))
                     .foregroundColor(Theme.ink)
                     .scrollContentBackground(.hidden)
                     .focused($editing)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                    .padding(8)
-                    .frame(height: 200)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bgSoft).overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.panelBorder, lineWidth: 1)))
+                    .padding(10)
+                    .frame(height: 190)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.stroke, lineWidth: 1))
+                    )
                     .accessibilityLabel("PGN")
                     .accessibilityIdentifier("pgn-text")
                 PasteButton(payloadType: String.self) { strings in
@@ -35,8 +43,9 @@ struct ImportGameView: View {
                         editing = false
                     }
                 }
-                VStack(spacing: 6) {
-                    Text(loc.t("importSide")).font(Theme.sora(13)).foregroundColor(Theme.inkDim)
+                .tint(Theme.violet)
+                VStack(spacing: 8) {
+                    SectionLabel(loc.t("importSide"))
                     Picker(loc.t("importSide"), selection: $side) {
                         Text(loc.t("whitePlayer")).tag("w")
                         Text(loc.t("blackPlayer")).tag("b")
@@ -45,16 +54,18 @@ struct ImportGameView: View {
                     .pickerStyle(.segmented)
                 }
                 if let error {
-                    Text(error).font(Theme.sora(13)).foregroundColor(Theme.danger).multilineTextAlignment(.center)
+                    Text(error).font(Theme.font(14)).foregroundColor(Theme.danger).multilineTextAlignment(.center)
                         .accessibilityIdentifier("import-error")
                 }
                 Button(loc.t("importReview")) { importGame() }
-                    .buttonStyle(GoldButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle())
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("import-review")
-                Button(loc.t("cancelBtn")) { dismiss() }.buttonStyle(GhostButtonStyle())
+                Button(loc.t("cancelBtn")) { dismiss() }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
             }
-            .padding(24)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+            .readable(560)
         }
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
@@ -65,6 +76,7 @@ struct ImportGameView: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
     }
 
     private func importGame() {

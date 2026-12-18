@@ -8,10 +8,13 @@ final class AppFlowTests: XCTestCase {
 
     private func launch(_ lang: String = "pt", _ extra: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-xadrez-lang", lang] + extra
+        // Every test starts in the dark appearance, whatever an earlier one left behind.
+        app.launchArguments = ["-xadrez-lang", lang, "-xadrez-appearance", "dark"] + extra
         app.launch()
         let skip = app.buttons["intro-skip"]
-        if skip.waitForExistence(timeout: 5) { skip.tap() }
+        // The intro leaves by itself after a couple of seconds; tapping it would race with that.
+        _ = skip.waitForExistence(timeout: 5)
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.buttons["mode-bot"].waitForExistence(timeout: 5))
     }
 
@@ -25,10 +28,11 @@ final class AppFlowTests: XCTestCase {
         XCTAssertTrue(element.isHittable, "\(element)")
     }
 
-    /// Starts a game, accepting the warning when an earlier one is still unfinished.
+    /// Picks an option in the new-game sheet and starts, accepting the warning when an earlier game is still unfinished.
     private func start(_ id: String) {
         app.buttons[id].tap()
-        let replace = app.buttons["Começar outra"]
+        app.buttons["start-game"].tap()
+        let replace = app.buttons.matching(NSPredicate(format: "label IN {'Começar outra', 'Start another'}")).firstMatch
         if replace.waitForExistence(timeout: 2) { replace.tap() }
         XCTAssertTrue(app.otherElements["chess-board"].waitForExistence(timeout: 5))
     }
@@ -66,7 +70,7 @@ final class AppFlowTests: XCTestCase {
     func testPlayingBlackWithAHint() {
         launch()
         app.buttons["mode-bot"].tap()
-        app.segmentedControls.buttons["Pretas"].tap()
+        app.buttons["side-b"].tap()
         shot("bot-panel")
         start("level-easy")
         sleep(3) // the bot opens
@@ -82,8 +86,7 @@ final class AppFlowTests: XCTestCase {
 
     func testCoachThenTraining() {
         launch()
-        reach(app.buttons["mode-coach"])
-        app.buttons["mode-coach"].tap()
+        app.buttons["tab-coach"].tap()
         let importButton = app.buttons["import-pgn"]
         reach(importButton)
         importButton.tap()
@@ -132,8 +135,9 @@ final class AppFlowTests: XCTestCase {
 
     func testTutorialGoals() {
         launch("en")
-        reach(app.buttons["mode-tutorial"])
-        app.buttons["mode-tutorial"].tap()
+        app.buttons["tab-learn"].tap()
+        shot("learn")
+        app.buttons["lesson-0"].tap()
         for (i, move) in [("g2", "g8"), ("e1", "g1"), ("f1", "c4"), ("c4", "e5"), ("b7", "e7")].enumerated() {
             let goal = app.staticTexts["lesson-goal"]
             reach(app.buttons["sq-\(move.0)"])
@@ -150,5 +154,97 @@ final class AppFlowTests: XCTestCase {
                 app.buttons["Next"].tap()
             }
         }
+        app.buttons["back"].tap()
+        XCTAssertTrue(app.buttons["lesson-4"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["lesson-4"].label.contains("Completed"), app.buttons["lesson-4"].label)
+        shot("learn-done")
+    }
+
+    /// Sideways, the board keeps the height of the screen and everything else moves beside it.
+    func testLandscapeGame() {
+        launch("en")
+        app.buttons["mode-bot"].tap()
+        app.buttons["side-w"].tap()
+        app.buttons["bot-clock-five"].tap()
+        app.buttons["level-beginner"].tap()
+        start("bot-clock-none")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        sleep(1)
+        tap("e2", "e4")
+        XCTAssertTrue(app.buttons["sq-e4"].label.contains("white pawn"), app.buttons["sq-e4"].label)
+        sleep(3) // the bot answers
+        XCTAssertTrue(app.buttons["undo"].isHittable)
+        XCTAssertTrue(app.buttons["hint"].isHittable)
+        XCTAssertTrue(app.buttons["game-back"].isHittable)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "game-landscape"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// The light appearance, the Coach playing a game by itself, and the result of a game against the bot.
+    func testLightAppearanceAndAutoplay() {
+        launch("en")
+        app.buttons["tab-settings"].tap()
+        app.buttons["appearance-light"].tap()
+        XCTAssertTrue(app.buttons["appearance-light"].isSelected)
+        shot("light-settings")
+        app.buttons["tab-play"].tap()
+        shot("light-home")
+        app.buttons["mode-1v1"].tap()
+        shot("light-sheet")
+        start("clock-none")
+        // Fool's mate: Black wins.
+        tap("f2", "f3", "e7", "e5", "g2", "g4", "d8")
+        shot("light-game")
+        tap("h4")
+        let review = app.buttons["result-coach-review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("light-result")
+        review.tap()
+        XCTAssertTrue(app.otherElements["coach-board"].waitForExistence(timeout: 90))
+        let next = app.buttons["coach-next"]
+        app.buttons["coach-play"].tap()
+        // Playing runs to the last move and stops there by itself.
+        expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: next)
+        waitForExpectations(timeout: 15)
+        shot("light-coach")
+        app.buttons["back"].tap()
+        app.buttons["tab-settings"].tap()
+        app.buttons["appearance-dark"].tap()
+    }
+
+    /// One device, no clock: a move can be taken back and played again, and the board changes colors.
+    func testTakeBackAndSettings() {
+        launch("en")
+        app.buttons["tab-settings"].tap()
+        app.buttons["theme-forest"].tap()
+        XCTAssertTrue(app.buttons["theme-forest"].isSelected)
+        shot("settings")
+        app.buttons["tab-play"].tap()
+        app.buttons["mode-1v1"].tap()
+        start("clock-none")
+        XCTAssertFalse(app.buttons["undo"].isEnabled)
+        tap("e2", "e4")
+        XCTAssertTrue(app.buttons["sq-e4"].label.contains("white pawn"), app.buttons["sq-e4"].label)
+        app.buttons["undo"].tap()
+        XCTAssertTrue(app.buttons["sq-e2"].label.contains("white pawn"), app.buttons["sq-e2"].label)
+        app.buttons["redo"].tap()
+        XCTAssertTrue(app.buttons["sq-e4"].label.contains("white pawn"), app.buttons["sq-e4"].label)
+        tap("e7", "e5")
+        // Looking back at the first move leaves the game alone; the button returns to the present.
+        app.buttons["move-0"].tap()
+        XCTAssertTrue(app.buttons["sq-e7"].label.contains("black pawn"), app.buttons["sq-e7"].label)
+        app.buttons["back-to-live"].tap()
+        XCTAssertTrue(app.buttons["sq-e5"].label.contains("black pawn"), app.buttons["sq-e5"].label)
+        tap("g1")
+        shot("game-forest")
+        app.buttons["flip-board"].tap()
+        app.buttons["game-back"].tap()
+        XCTAssertTrue(app.buttons["continue-game"].waitForExistence(timeout: 3))
+        app.buttons["tab-settings"].tap()
+        app.buttons["theme-aurora"].tap()
     }
 }

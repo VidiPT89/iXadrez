@@ -45,6 +45,10 @@ final class GameViewModel: ObservableObject {
     private var redoStack: [[MoveRecord]] = []
     private var hintMove: Move? = nil
     private var clockTimer: Timer? = nil
+    /// The game screen is showing; a bot reply that lands after it left must not set the clock going.
+    private var clockOnScreen = false
+    /// The result of this game already went into the player's record.
+    private var resultClaimed = false
     private var lastTick = Date()
     /// Whether the game on the board is the one in the saved slot.
     private var ownsSavedGame = false
@@ -70,7 +74,9 @@ final class GameViewModel: ObservableObject {
         blackTime = clock.seconds
         flagged = nil
         ownsSavedGame = false
-        stopClock()
+        resultClaimed = false
+        animateNextMove = true
+        haltClock()
         clearHint()
         self.multiplayerResult = nil
         onLocalMove = nil
@@ -122,6 +128,7 @@ final class GameViewModel: ObservableObject {
         whiteTime = saved.whiteTime
         blackTime = saved.blackTime
         ownsSavedGame = true
+        faceMover()
         startIfBotMovesFirst()
     }
 
@@ -143,7 +150,17 @@ final class GameViewModel: ObservableObject {
 
     /// Runs while the game screen is visible, from White's first move on.
     func startClock() {
-        guard clock != .none, clockTimer == nil, !isOver, !game.history.isEmpty else { return }
+        clockOnScreen = true
+        runClock()
+    }
+
+    func stopClock() {
+        clockOnScreen = false
+        haltClock()
+    }
+
+    private func runClock() {
+        guard clockOnScreen, clock != .none, clockTimer == nil, !isOver, !game.history.isEmpty else { return }
         lastTick = Date()
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -153,7 +170,7 @@ final class GameViewModel: ObservableObject {
         clockTimer = timer
     }
 
-    func stopClock() {
+    private func haltClock() {
         clockTimer?.invalidate()
         clockTimer = nil
     }
@@ -172,7 +189,7 @@ final class GameViewModel: ObservableObject {
         if Int(left) != Int(left + elapsed) { saveGame() }
         guard left <= 0 else { return }
         flagged = game.turn
-        stopClock()
+        haltClock()
         selected = nil
         legalTargets = []
         promotionCandidates = nil
@@ -290,6 +307,10 @@ final class GameViewModel: ObservableObject {
     }
 
     private func finalize(_ move: Move, isLocal: Bool = true) {
+        let animateThis = animateNextMove
+        animateNextMove = true
+        // A move the bot was still thinking about when a flag fell arrives too late.
+        if flagged != nil { return }
         // Charge the time since the last tick to whoever is moving; the flag may fall right here.
         if clockTimer != nil {
             tick()
@@ -304,17 +325,17 @@ final class GameViewModel: ObservableObject {
         canRedo = false
         clearHint()
 
-        let animate = animateNextMove && !UIAccessibility.isReduceMotionEnabled
-        animateNextMove = true
-        withAnimation(animate ? .easeInOut(duration: 0.38) : nil) {
+        let animate = animateThis && !UIAccessibility.isReduceMotionEnabled
+        withAnimation(animate ? .spring(response: 0.32, dampingFraction: 0.86) : nil) {
             applyMoveToPieces(move)
         }
         if clock != .none {
             if record.color == .white { whiteTime += clock.increment } else { blackTime += clock.increment }
-            startClock()
+            runClock()
         }
         saveGame()
-        if game.isGameOver { Haptics.success() } else if wasCapture { Haptics.capture() } else { Haptics.move() }
+        if game.isGameOver { Haptics.success() } else if record.status == "check" { Haptics.warning() } else if wasCapture { Haptics.capture() } else { Haptics.move() }
+        turnBoardToMover()
         announce(record)
 
         if record.status == "check" { SoundEngine.shared.playCheck() }
@@ -332,6 +353,34 @@ final class GameViewModel: ObservableObject {
             return
         }
         startIfBotMovesFirst()
+    }
+
+    /// On a shared device the board can follow the turn, once the move has finished sliding.
+    /// After a take-back or when a game comes back from disk there is no move to wait for.
+    private func faceMover() {
+        guard mode == .oneVOne, AppSettings.shared.autoFlip else { return }
+        flipped = game.turn == .black
+    }
+
+    /// True once per game: a mate taken back and given again is still one result.
+    func claimResult() -> Bool {
+        defer { resultClaimed = true }
+        return !resultClaimed
+    }
+
+    func clearSelection() {
+        selected = nil
+        legalTargets = []
+    }
+
+    private func turnBoardToMover() {
+        guard mode == .oneVOne, AppSettings.shared.autoFlip, !game.isGameOver else { return }
+        let token = requestToken
+        let ply = game.history.count
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.requestToken == token, self.game.history.count == ply else { return }
+            self.flipped = self.game.turn == .black
+        }
     }
 
     /// Reads the other side's moves aloud for VoiceOver users, who can't see the piece slide.
@@ -403,10 +452,13 @@ final class GameViewModel: ObservableObject {
     }
 
     /// Plies to take back so it's the player's turn again: their move and the bot's reply, or just
-    /// their own when it ended the game.
-    private var undoCount: Int { game.turn == playerColor ? 2 : 1 }
+    /// their own when it ended the game. On a shared device, one move at a time.
+    private var undoCount: Int { mode == .bot && game.turn == playerColor ? 2 : 1 }
 
-    var canUndo: Bool { mode == .bot && !thinking && game.history.count >= undoCount }
+    /// Only in untimed local games: a clock can't give back the time spent.
+    var canTakeBack: Bool { mode != .multiplayer && clock == .none }
+
+    var canUndo: Bool { canTakeBack && !thinking && game.history.count >= undoCount }
 
     func undoLastTurn() {
         guard canUndo else { return }
@@ -421,12 +473,13 @@ final class GameViewModel: ObservableObject {
         clearHint()
         markLastMove()
         showResult = false
+        faceMover()
         saveGame()
         SoundEngine.shared.playClick()
     }
 
     func redoLastTurn() {
-        guard mode == .bot, !thinking, let batch = redoStack.popLast() else { return }
+        guard canTakeBack, !thinking, let batch = redoStack.popLast() else { return }
         for record in batch {
             game.makeMove(from: record.from, to: record.to, promotion: record.promotion)
         }
@@ -436,6 +489,7 @@ final class GameViewModel: ObservableObject {
         legalTargets = []
         clearHint()
         markLastMove()
+        faceMover()
         saveGame()
         SoundEngine.shared.playClick()
     }

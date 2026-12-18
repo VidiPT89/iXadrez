@@ -1,110 +1,121 @@
 import SwiftUI
 
-/// The Coach's home: accuracy over recent games, the patterns that cost the most, and past reviews.
+/// The Coach tab: accuracy over recent games, the patterns that cost the most, and past reviews.
 struct CoachHomeView: View {
     @ObservedObject var loc = Loc.shared
     @ObservedObject var store = CoachStore.shared
     var onOpenReview: (SavedReview) -> Void
     var onImport: ([MoveRecord], PieceColor?) -> Void
-    var onBack: () -> Void
     @State private var showImport = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                VStack(spacing: 4) {
-                    Text(loc.t("coachProgressTitle")).font(Theme.soraExtraBold(28)).foregroundColor(Theme.goldSoft)
-                    Text(loc.t("coachOnDevice")).font(Theme.sora(12)).foregroundColor(Theme.inkDim)
-                }
+                TabTitle(title: loc.t("coachProgressTitle"), subtitle: loc.t("coachOnDevice"))
 
                 if store.reviews.isEmpty {
-                    Text(loc.t("coachNoGames"))
-                        .font(Theme.sora(14)).foregroundColor(Theme.inkDim).multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(20)
-                        .background(panel)
-                        .accessibilityIdentifier("coach-empty")
+                    VStack(spacing: 12) {
+                        IconTile(symbol: "chart.line.uptrend.xyaxis", size: 64)
+                        Text(loc.t("coachEmptyTitle")).font(Theme.font(18, .bold)).foregroundColor(Theme.ink)
+                        Text(loc.t("coachNoGames"))
+                            .font(Theme.font(14)).foregroundColor(Theme.inkDim).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .card(padding: 24)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("coach-empty")
                 } else {
                     accuracyCard
                     if !store.topThemes.isEmpty { patternsCard }
-                    pastGamesCard
+                    pastGames
                 }
 
-                Button(loc.t("importBtn")) { showImport = true }
-                    .buttonStyle(GoldButtonStyle())
-                    .accessibilityIdentifier("import-pgn")
-                Button(loc.t("backToMenu")) { onBack() }.buttonStyle(GhostButtonStyle())
+                Button { showImport = true } label: {
+                    Label(loc.t("importBtn"), systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+                .accessibilityIdentifier("import-pgn")
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+            .readable()
         }
         .sheet(isPresented: $showImport) { ImportGameView(onImport: onImport) }
     }
 
     private var accuracyCard: some View {
-        VStack(spacing: 10) {
-            Text(loc.t("coachRecentAccuracy")).font(Theme.sora(12, weight: .bold)).foregroundColor(Theme.inkDim).textCase(.uppercase)
-            Text("\(store.recentAccuracy ?? 0)%").font(Theme.soraExtraBold(40)).foregroundColor(Theme.goldSoft)
-            // Oldest on the left, so the bars read as a trend.
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(Array(store.reviews.prefix(10).reversed())) { review in
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Theme.gold.opacity(0.35 + 0.65 * Double(review.accuracy) / 100))
-                        .frame(width: 16, height: max(6, CGFloat(review.accuracy) * 0.7))
+        // Oldest on the left, so the bars read as a trend.
+        let recent = Array(store.reviews.prefix(10).reversed())
+        return HStack(spacing: 18) {
+            AccuracyRing(value: store.recentAccuracy ?? 0, size: 104, lineWidth: 10)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(loc.t("coachRecentAccuracy")).font(Theme.font(14, .semibold)).foregroundColor(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(recent) { review in
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Theme.accent)
+                            .opacity(0.4 + 0.6 * Double(review.accuracy) / 100)
+                            .frame(maxWidth: 14)
+                            .frame(height: max(5, CGFloat(review.accuracy) * 0.5))
+                    }
                 }
+                .frame(height: 50, alignment: .bottom)
+                .accessibilityHidden(true)
             }
-            .frame(height: 72, alignment: .bottom)
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
-        .padding(16)
-        .background(panel)
+        .card(padding: 18)
     }
 
     private var patternsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(loc.t("coachYourPatterns"))
+        VStack(alignment: .leading, spacing: 14) {
+            SectionLabel(loc.t("coachYourPatterns"))
             ForEach(store.topThemes.prefix(3), id: \.theme) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(loc.t("theme_" + item.theme.rawValue)).font(Theme.sora(15, weight: .bold)).foregroundColor(Theme.ink)
-                        Spacer()
-                        Text("×\(item.count)").font(Theme.sora(14, weight: .bold)).foregroundColor(Theme.danger)
+                HStack(alignment: .top, spacing: 12) {
+                    Text("×\(item.count)")
+                        .font(Theme.font(14, .heavy)).foregroundColor(Theme.danger)
+                        .frame(width: 42, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.danger.opacity(0.14)))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(loc.t("theme_" + item.theme.rawValue)).font(Theme.font(15, .bold)).foregroundColor(Theme.ink)
+                        Text(loc.t("tip_" + item.theme.rawValue)).font(Theme.font(13)).foregroundColor(Theme.inkDim)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(loc.t("tip_" + item.theme.rawValue)).font(Theme.sora(13)).foregroundColor(Theme.inkDim)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(panel)
+        .card()
     }
 
-    private var pastGamesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(loc.t("coachPastGames"))
+    private var pastGames: some View {
+        VStack(spacing: 10) {
+            SectionLabel(loc.t("coachPastGames")).padding(.top, 6)
             ForEach(store.reviews) { review in
                 Button { onOpenReview(review) } label: {
-                    HStack(spacing: 12) {
-                        Text("\(review.accuracy)%").font(Theme.sora(18, weight: .bold)).foregroundColor(Theme.goldSoft).frame(width: 60, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 14) {
+                        AccuracyRing(value: review.accuracy, size: 50, lineWidth: 5)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(review.date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute()
-                                .locale(loc.locale))).font(Theme.sora(13, weight: .semibold)).foregroundColor(Theme.ink)
-                            Text(subtitle(review)).font(Theme.sora(12)).foregroundColor(Theme.inkDim)
+                                .locale(loc.locale))).font(Theme.font(14, .semibold)).foregroundColor(Theme.ink)
+                            Text(subtitle(review)).font(Theme.font(12)).foregroundColor(Theme.inkDim).multilineTextAlignment(.leading)
                         }
-                        Spacer()
-                        Text("›").font(Theme.sora(20)).foregroundColor(Theme.inkDim)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.inkFaint)
+                            .accessibilityHidden(true)
                     }
-                    .padding(.vertical, 8).padding(.horizontal, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).stroke(Theme.panelBorder, lineWidth: 1))
+                    .frame(maxWidth: .infinity)
+                    .card(padding: 12, radius: 18)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
                 .contextMenu {
-                    Button(role: .destructive) { store.delete(review) } label: { Text(loc.t("coachDelete")) }
+                    Button(role: .destructive) { store.delete(review) } label: { Label(loc.t("coachDelete"), systemImage: "trash") }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(panel)
     }
 
     private func subtitle(_ review: SavedReview) -> String {
@@ -117,13 +128,5 @@ struct CoachHomeView: View {
         let moves = loc.count((review.moves.split(separator: ",").count + 1) / 2, one: "coachMoveOne", many: "coachMovesN")
         let mistakes = loc.count(review.mistakes, one: "coachMistakeOne", many: "coachMistakesN")
         return "\(side) · \(moves) · \(mistakes)"
-    }
-
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text).font(Theme.sora(12, weight: .bold)).foregroundColor(Theme.inkDim).textCase(.uppercase)
-    }
-
-    private var panel: some View {
-        RoundedRectangle(cornerRadius: 16).fill(Theme.panel).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.panelBorder, lineWidth: 1))
     }
 }

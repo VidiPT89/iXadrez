@@ -8,6 +8,8 @@ final class MultiplayerViewModel: ObservableObject {
     let service = MultiplayerService.shared
     @Published var errorMessage: String? = nil
     @Published var waitingForOpponent = false
+    /// Changes when the player backs out, so a late answer from the server is ignored.
+    private var attempt = UUID()
     /// What the player typed in the lobby (may be blank — the default name is used then).
     @Published var playerName: String = UserDefaults.standard.string(forKey: MultiplayerViewModel.nameKey) ?? ""
 
@@ -49,13 +51,16 @@ final class MultiplayerViewModel: ObservableObject {
             self?.waitingForOpponent = false
             onReady()
         }
+        let mine = UUID()
+        attempt = mine
         Task {
             do {
                 _ = try await service.createRoom()
+                guard attempt == mine else { return service.leaveRoom() }
                 seat(gameVM)
                 waitingForOpponent = true
             } catch {
-                errorMessage = Self.message(for: error)
+                if attempt == mine { errorMessage = Self.message(for: error) }
             }
         }
     }
@@ -64,13 +69,16 @@ final class MultiplayerViewModel: ObservableObject {
         commitPlayerName()
         begin(gameVM: gameVM)
         errorMessage = nil
+        let mine = UUID()
+        attempt = mine
         Task {
             do {
                 _ = try await service.joinRoom(code)
+                guard attempt == mine else { return service.leaveRoom() }
                 seat(gameVM)
                 onReady()
             } catch {
-                errorMessage = Self.message(for: error)
+                if attempt == mine { errorMessage = Self.message(for: error) }
             }
         }
     }
@@ -84,9 +92,12 @@ final class MultiplayerViewModel: ObservableObject {
             self?.waitingForOpponent = false
             onReady()
         }
+        let mine = UUID()
+        attempt = mine
         Task {
             do {
                 let result = try await service.quickPlay()
+                guard attempt == mine else { return service.leaveRoom() }
                 seat(gameVM)
                 if result.isHost {
                     waitingForOpponent = true
@@ -94,7 +105,7 @@ final class MultiplayerViewModel: ObservableObject {
                     onReady()
                 }
             } catch {
-                errorMessage = Self.message(for: error)
+                if attempt == mine { errorMessage = Self.message(for: error) }
             }
         }
     }
@@ -117,9 +128,13 @@ final class MultiplayerViewModel: ObservableObject {
         }
     }
 
+    /// Also for a request still on its way: its answer is dropped and the room it made is left.
     func leave() {
+        attempt = UUID()
+        service.onOpponentJoined = nil
         service.leaveRoom()
         waitingForOpponent = false
+        errorMessage = nil
     }
 
     static func message(for error: Error) -> String {

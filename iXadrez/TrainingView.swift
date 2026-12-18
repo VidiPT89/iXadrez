@@ -25,27 +25,45 @@ struct TrainingView: View {
     private var exercise: Exercise? { queue.indices.contains(index) ? queue[index] : nil }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                VStack(spacing: 4) {
-                    Text(loc.t("trainTitle")).font(Theme.soraExtraBold(28)).foregroundColor(Theme.goldSoft)
-                        .multilineTextAlignment(.center)
-                    if exercise != nil {
-                        Text("\(index + 1) / \(queue.count)").font(Theme.sora(13)).foregroundColor(Theme.inkDim)
-                            .accessibilityIdentifier("training-progress")
+        VStack(spacing: 0) {
+            ScreenHeader(title: loc.t("trainTitle"), onBack: onBack)
+            if exercise != nil {
+                VStack(spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.surfaceHi)
+                            Capsule().fill(Theme.accent)
+                                .frame(width: geo.size.width * CGFloat(index + (phase == .solved || phase == .revealed ? 1 : 0)) / CGFloat(max(1, queue.count)))
+                                .animation(.easeOut(duration: 0.3), value: phase)
+                        }
                     }
+                    .frame(height: 6)
+                    .accessibilityHidden(true)
+                    Text("\(index + 1) / \(queue.count)").font(Theme.font(12, .semibold)).foregroundColor(Theme.inkFaint)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .accessibilityIdentifier("training-progress")
                 }
-                if let exercise {
-                    promptCard(exercise)
-                    board
-                    feedbackCard(exercise)
-                    buttons(exercise)
-                } else if loaded {
-                    doneCard
-                }
-                Button(loc.t("backToMenu")) { onBack() }.buttonStyle(GhostButtonStyle())
+                .padding(.horizontal, 20)
+                .readable()
             }
-            .padding(20)
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 14) {
+                        if let exercise {
+                            promptCard(exercise)
+                            board(side: min(geo.size.width - 32, geo.size.height * 0.66, 600))
+                            feedbackCard(exercise)
+                            buttons(exercise)
+                        } else if loaded {
+                            doneCard
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 28)
+                    .readable()
+                }
+            }
         }
         .onAppear {
             guard !loaded else { return }
@@ -84,13 +102,20 @@ struct TrainingView: View {
     // MARK: Cards
 
     private func promptCard(_ exercise: Exercise) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(loc.t(start.turn == .white ? "trainWhite" : "trainBlack")).font(Theme.sora(17, weight: .bold)).foregroundColor(Theme.ink)
-            Text(origin(exercise)).font(Theme.sora(13)).foregroundColor(Theme.inkDim)
+        HStack(spacing: 12) {
+            PieceIcon(type: .king, color: start.turn, size: 26)
+                .frame(width: 44, height: 44)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Theme.surfaceHi))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(loc.t(start.turn == .white ? "trainWhite" : "trainBlack")).font(Theme.font(17, .bold)).foregroundColor(Theme.ink)
+                Text(origin(exercise)).font(Theme.font(13)).foregroundColor(Theme.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(PanelBackground())
+        .card(padding: 14)
+        .accessibilityElement(children: .combine)
     }
 
     private func origin(_ exercise: Exercise) -> String {
@@ -99,7 +124,7 @@ struct TrainingView: View {
         return loc.t("trainFromGame").replacingOccurrences(of: "{move}", with: sanText(record.san, loc.language))
     }
 
-    private var board: some View {
+    private func board(side: CGFloat) -> some View {
         let hintSquare = hintShown && canPlay ? exercise.flatMap(bestMove)?.from : nil
         return ChessBoardView(
             pieces: pieces,
@@ -117,9 +142,16 @@ struct TrainingView: View {
                 if moves.isEmpty { if to != from { deselect() } } else { play(moves) }
             }
         )
-        .frame(width: boardSize, height: boardSize)
+        .frame(width: max(160, side), height: max(160, side))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("training-board")
+    }
+
+    private func feedbackLine(_ symbol: String, _ text: String, _ color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundColor(color).accessibilityHidden(true)
+            Text(text).foregroundColor(color).fontWeight(.bold)
+        }
     }
 
     @ViewBuilder
@@ -130,24 +162,23 @@ struct TrainingView: View {
                 Text(hintShown ? hintText(exercise) : loc.t("trainFind")).foregroundColor(Theme.inkDim)
             case .checking:
                 HStack(spacing: 8) {
-                    ProgressView().tint(Theme.gold)
+                    ProgressView().tint(Theme.cyan)
                     Text(loc.t("trainChecking")).foregroundColor(Theme.inkDim)
                 }
             case .wrong:
-                Text("✗ " + loc.t("trainWrong")).foregroundColor(Theme.danger).fontWeight(.bold)
+                feedbackLine("xmark.circle.fill", loc.t("trainWrong"), Theme.danger)
                 if hintShown { Text(hintText(exercise)).foregroundColor(Theme.inkDim) }
             case .solved:
-                Text("✓ \(answer): " + loc.t("trainRight")).foregroundColor(Theme.hint).fontWeight(.bold)
+                feedbackLine("checkmark.circle.fill", "\(answer): " + loc.t("trainRight"), Theme.good)
                 if let theme = exercise.theme { Text(loc.t("tip_" + theme.rawValue)).foregroundColor(Theme.inkDim) }
             case .revealed:
-                Text(loc.t("trainSolution").replacingOccurrences(of: "{move}", with: answer)).foregroundColor(Theme.goldSoft).fontWeight(.bold)
+                feedbackLine("eye.fill", loc.t("trainSolution").replacingOccurrences(of: "{move}", with: answer), Theme.gold)
                 if let theme = exercise.theme { Text(loc.t("tip_" + theme.rawValue)).foregroundColor(Theme.inkDim) }
             }
         }
-        .font(Theme.sora(14))
+        .font(Theme.font(15))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(PanelBackground())
+        .card()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("training-feedback")
     }
@@ -164,37 +195,46 @@ struct TrainingView: View {
                 index += 1
                 load()
             }
-            .buttonStyle(GoldButtonStyle())
+            .buttonStyle(PrimaryButtonStyle())
             .accessibilityIdentifier("training-next")
         } else {
             HStack(spacing: 10) {
-                Button(loc.t("hintBtn")) {
+                Button {
                     hintShown = true
                     firstTry = false
+                } label: {
+                    Label(loc.t("hintBtn"), systemImage: "lightbulb.fill")
                 }
-                .buttonStyle(GhostButtonStyle()).disabled(hintShown || phase == .checking)
-                Button(loc.t("trainShow")) { reveal(exercise) }
-                    .buttonStyle(GhostButtonStyle()).disabled(phase == .checking)
+                .buttonStyle(SecondaryButtonStyle(fullWidth: true, tint: Theme.gold)).disabled(hintShown || phase == .checking)
+                Button { reveal(exercise) } label: {
+                    Label(loc.t("trainShow"), systemImage: "eye.fill")
+                }
+                .buttonStyle(SecondaryButtonStyle(fullWidth: true)).disabled(phase == .checking)
             }
         }
     }
 
     private var doneCard: some View {
-        VStack(spacing: 10) {
-            Text("🎯").font(Theme.sora(44))
-            Text(loc.t("trainDone")).font(Theme.sora(18, weight: .bold)).foregroundColor(Theme.goldSoft)
-            Text(loc.t("trainDoneText")).font(Theme.sora(14)).foregroundColor(Theme.inkDim).multilineTextAlignment(.center)
+        VStack(spacing: 12) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 30, weight: .heavy))
+                .foregroundColor(Theme.onAccent)
+                .frame(width: 72, height: 72)
+                .background(Circle().fill(Theme.accent))
+                .accessibilityHidden(true)
+            Text(loc.t("trainDone")).font(Theme.font(22, .heavy)).foregroundColor(Theme.ink)
+            Text(loc.t("trainDoneText")).font(Theme.font(14)).foregroundColor(Theme.inkDim).multilineTextAlignment(.center)
             if let next = store.nextDue {
                 Text(loc.t("trainNextDate").replacingOccurrences(of: "{date}", with: next.formatted(.dateTime.day().month(.wide).locale(loc.locale))))
-                    .font(Theme.sora(13)).foregroundColor(Theme.ink)
+                    .font(Theme.font(13, .semibold)).foregroundColor(Theme.ink)
             }
             if store.mastered > 0 {
-                Text(loc.t("trainMastered").replacingOccurrences(of: "{n}", with: "\(store.mastered)")).font(Theme.sora(13)).foregroundColor(Theme.ink)
+                Text(loc.t("trainMastered").replacingOccurrences(of: "{n}", with: "\(store.mastered)")).font(Theme.font(13, .semibold)).foregroundColor(Theme.ink)
             }
+            Button(loc.t("backToMenu")) { onBack() }.buttonStyle(SecondaryButtonStyle(fullWidth: true)).padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
-        .padding(24)
-        .background(PanelBackground())
+        .card(padding: 24)
         .accessibilityIdentifier("training-done")
     }
 
@@ -267,10 +307,5 @@ struct TrainingView: View {
         if let record = show(best) { answer = sanText(record.san, loc.language) }
         phase = .revealed
         store.record(exercise, solvedAtFirstTry: false)
-    }
-
-    private var boardSize: CGFloat {
-        let screen = UIScreen.main.bounds
-        return min(screen.width - 40, screen.height * 0.5, 640)
     }
 }
